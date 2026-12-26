@@ -1,0 +1,58 @@
+# Une vente complète sur un vrai système Android : base chiffrée, inscription, collecte, pesée, accord, argent. Puis l'application est fermée et rouverte.
+appId: cm.kilo.app
+---
+- launchApp: { clearState: true }
+- extendedWaitUntil: { visible: "Passer", timeout: 90000 }
+- takeScreenshot: captures/1-ouverture
+- tapOn: "Passer"
+- extendedWaitUntil: { visible: "Entrez votre numéro", timeout: 20000 }
+- tapOn: "6 55 01 23 45|Téléphone.*"
+- inputText: "691234567"
+- hideKeyboard
+- tapOn: { text: "J.accepte que mon numéro.*", point: "4%,50%" }
+- tapOn: "Recevoir le code"
+- extendedWaitUntil: { visible: "Votre code : .*", timeout: 20000 }
+- copyTextFrom: "Votre code : .*"
+- takeScreenshot: captures/2-code
+- tapOn: "Code à 4 chiffres"
+- inputText: "${maestro.copiedText.replace(/[^0-9]/g, '').slice(-4)}"
+- extendedWaitUntil: { visible: "Vous venez pour quoi.*", timeout: 20000 }
+- tapOn: "Continuer"
+- extendedWaitUntil: { visible: "Vos informations", timeout: 20000 }
+- tapOn: "Prénom et nom|Votre nom.*"
+- inputText: "Awa Ngono"
+- hideKeyboard
+- tapOn: "Choisir|Votre quartier.*"
+- tapOn: "Akwa"
+- tapOn: "J.ai 18 ans ou plus"
+- takeScreenshot: captures/3-informations
+- tapOn: "Commencer"
+- extendedWaitUntil: { visible: "Prêt à livrer", timeout: 20000 }
+- takeScreenshot: captures/4-accueil
+- tapOn: "Vendre"
+- extendedWaitUntil: { visible: "Qu.avez-vous collecté.*", timeout: 20000 }
+- tapOn: "Sachets d.eau.*"
+- extendedWaitUntil: { visible: "Ajouter une photo", timeout: 20000 }
+- takeScreenshot: captures/5-quantite
+- tapOn: "Continuer"
+- extendedWaitUntil: { visible: "Où et quand.*", timeout: 20000 }
+- tapOn: "Après la pharmacie.*|Un repère.*"
+- inputText: "Portail vert, rue 12"
+- hideKeyboard
+- tapOn: "Vérifier"
+- extendedWaitUntil: { visible: "Tout est bon.*", timeout: 20000 }
+- tapOn: "Faire venir l.équipe"
+- extendedWaitUntil: { visible: "Demande envoyée", timeout: 20000 }
+- takeScreenshot: captures/6-collecte
+# l'application est tuée puis rouverte : la base chiffrée doit se rouvrir avec les mêmes données
+- stopApp
+- launchApp
+- extendedWaitUntil: { visible: "Prêt à livrer", timeout: 60000 }
+- tapOn: "Compte"
+- extendedWaitUntil: { visible: "Awa Ngono", timeout: 20000 }
+- takeScreenshot: captures/7-compte
+- tapOn: "Mes gains.*"
+- extendedWaitUntil: { visible: "C-0001.*", timeout: 20000 }
+- back
+- extendedWaitUntil: { visible: "Changer de compte", timeout: 20000 }
+- takeScreenshot: captures/8-retour

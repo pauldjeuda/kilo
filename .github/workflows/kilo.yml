@@ -1,0 +1,137 @@
+name: Kilo
+# Toutes les branches : tests et construction. main : publication de l'APK, de la version Google Play et de l'IPA.
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: kilo-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PUBLIER: ${{ github.ref == 'refs/heads/main' }}
+  VERSION: 1.0.${{ github.run_number }}
+  # Adresse du serveur, à régler dans GitHub quand il sera en ligne (docs/SERVEUR.md). Vide : l'application marche seule.
+  VITE_API_URL: ${{ vars.KILO_API_URL }}
+jobs:
+  serveur:
+    runs-on: ubuntu-latest
+    services:
+      base:
+        image: postgres:17-alpine
+        env: { POSTGRES_USER: kilo, POSTGRES_PASSWORD: essai, POSTGRES_DB: kilo }
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U kilo" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm ci && npm run verifier && npm test
+        working-directory: server
+      - name: Construire l'image et la faire tourner sur un vrai PostgreSQL
+        run: |
+          docker build -f server/Dockerfile -t kilo-serveur .
+          docker run -d --name kilo --network host --read-only -e DATABASE_URL=postgres://kilo:essai@127.0.0.1:5432/kilo -e ADMIN_TELEPHONE=670000001 kilo-serveur
+          for i in $(seq 20); do curl -fs http://127.0.0.1:3000/sante && break; sleep 2; done
+          curl -fs http://127.0.0.1:3000/sante
+          curl -fs -X POST http://127.0.0.1:3000/api/catalogue -H 'Content-Type: application/json' -d '{}' | grep -q "Sachets d'eau"
+          docker logs kilo
+      - run: npm audit --omit=dev --audit-level=high
+        working-directory: server
+
+  apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21, cache: gradle }
+      - run: npm ci
+      - run: npm run verifier
+      - run: npx cap sync android
+      - name: Préparer la clé de signature
+        env:
+          CLE: ${{ secrets.KILO_KEYSTORE_BASE64 }}
+          MDP: ${{ secrets.KILO_KEYSTORE_PASSWORD }}
+        run: |
+          F="$RUNNER_TEMP/kilo.keystore"
+          if [ "$PUBLIER" = true ] && [ -n "$CLE" ] && [ -n "$MDP" ]; then echo "$CLE" | base64 -d > "$F"; echo "ESSAI=false" >> "$GITHUB_ENV"
+          else
+            # pas de clé : une clé jetable, perdue à la fin. Le fichier publié est alors marqué « essai ».
+            MDP="$(openssl rand -hex 16)"; echo "ESSAI=true" >> "$GITHUB_ENV"
+            keytool -genkeypair -keystore "$F" -alias kilo -keyalg RSA -keysize 2048 -validity 60 -dname "CN=Kilo essai" -storepass "$MDP" -keypass "$MDP"
+          fi
+          echo "::add-mask::$MDP"
+          { echo "KILO_KEYSTORE=$F"; echo "KILO_KEYSTORE_PASSWORD=$MDP"; echo "KILO_KEY_ALIAS=kilo"; } >> "$GITHUB_ENV"
+      - name: Construire l'APK et la version Google Play
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          # les serveurs de téléchargement répondent parfois « trop de demandes » : jusqu'à 3 essais
+          for essai in 1 2 3; do ./gradlew assembleDirectRelease bundlePlayRelease -PversionCode=${{ github.run_number }} -PversionName=$VERSION && exit 0; echo "Essai $essai échoué"; sleep $((essai * 30)); done
+          exit 1
+      - name: Contrôler les fichiers
+        run: |
+          APK=android/app/build/outputs/apk/direct/release/app-direct-release.apk; AAB=android/app/build/outputs/bundle/playRelease/app-play-release.aab
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/aapt2" dump badging "$APK" | tee badging.txt | head -8
+          ! grep -q application-debuggable badging.txt
+          ! grep -qE "permission.(CAMERA|ACCESS_FINE_LOCATION|READ_CONTACTS)" badging.txt
+          "$BT/apksigner" verify "$APK"
+          unzip -p "$AAB" base/manifest/AndroidManifest.xml > play.bin; ! grep -aq REQUEST_INSTALL_PACKAGES play.bin
+          ls -lh "$APK" "$AAB"
+      # L'application réduite est installée et ouverte dans un vrai système Android, base chiffrée comprise.
+      - name: Autoriser l'accélération du simulateur
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          curl -fsSL https://get.maestro.mobile.dev | bash > /dev/null
+      - name: Vente complète dans un téléphone Android simulé
+        timeout-minutes: 25
+        uses: reactivecircus/android-emulator-runner@v2
+        env: { MAESTRO_CLI_NO_ANALYTICS: '1', MAESTRO_DRIVER_STARTUP_TIMEOUT: '180000' }
+        with: { api-level: 34, arch: x86_64, target: google_apis, profile: pixel_6, disable-animations: true, script: bash android/essai/essai.sh }
+      - name: Garder les captures de l'essai
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: essai-android, path: captures, if-no-files-found: ignore }
+      - name: Publier
+        if: env.PUBLIER == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK="Kilo-v$VERSION.apk"; cp android/app/build/outputs/apk/direct/release/app-direct-release.apk "$APK"; sha256sum "$APK" > "$APK.sha256"
+          if [ "$ESSAI" = true ]; then
+            gh release create "v$VERSION" "$APK" "$APK.sha256" --target "$GITHUB_SHA" --prerelease --title "Kilo $VERSION (essai)" --notes "Version d'essai, signée avec une clé jetable. Avant d'installer la suivante, il faudra désinstaller celle-ci, et ses données seront perdues. Pour des versions qui se remplacent, voir docs/CLE-DE-SIGNATURE.md."
+          else
+            AAB="Kilo-v$VERSION-google-play.aab"; cp android/app/build/outputs/bundle/playRelease/app-play-release.aab "$AAB"
+            gh release create "v$VERSION" "$APK" "$APK.sha256" "$AAB" --target "$GITHUB_SHA" --latest --title "Kilo $VERSION" --notes "Téléchargez le fichier .apk sur un téléphone Android et ouvrez-le. Une version plus ancienne est remplacée sans perdre les données."
+          fi
+
+  # Version iPhone, non signée (docs/IPHONE.md). Si elle échoue, l'APK reste publié.
+  ipa:
+    needs: apk
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && npm run build && npx cap sync ios
+      - name: Construire l'IPA
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build-ios CURRENT_PROJECT_VERSION=${{ github.run_number }} MARKETING_VERSION=$VERSION CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -40
+          test "${PIPESTATUS[0]}" -eq 0
+          mkdir -p Payload && cp -R build-ios/Build/Products/Release-iphoneos/App.app Payload/ && test -s Payload/App.app/public/index.html
+          zip -qry "Kilo-v$VERSION-iphone.ipa" Payload && ls -lh *.ipa
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v$VERSION" "Kilo-v$VERSION-iphone.ipa" --clobber

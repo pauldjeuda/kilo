@@ -1,0 +1,63 @@
+import { IonApp, IonRouterOutlet, setupIonicReact } from '@ionic/react';
+import { IonReactRouter } from '@ionic/react-router';
+import type { FC, ReactElement } from 'react';
+import { Navigate, Route, useParams } from 'react-router';
+import '@ionic/react/css/core.css';
+import '@fontsource/manrope/latin-500.css';
+import '@fontsource/manrope/latin-600.css';
+import '@fontsource/manrope/latin-700.css';
+import '@fontsource/manrope/latin-800.css';
+import './ui/kilo.css';
+import { useSyncExternalStore } from 'react';
+import type { Role } from '../partage/modele';
+import { abonner, connecte } from './donnees/client';
+import { useLire, useMoi } from './donnees/crochets';
+import { accueil } from './donnees/etats';
+import { Messages } from './ui/message';
+import { accueilDe, RetourAndroid } from './ui/navigation';
+import { Attente, Page } from './ui/composants';
+import * as D from './pages/demarrage';
+import * as B from './pages/boutique';
+import * as C from './pages/commandes';
+import * as V from './pages/vendre';
+import * as E from './pages/equipe';
+import * as P from './pages/petrole';
+import * as A from './pages/admin';
+import * as M from './pages/compte';
+
+setupIonicReact({ mode: 'md', hardwareBackButton: false });
+
+const CLIENTS: Role[] = ['client', 'entreprise', 'petrole'], TERRAIN: Role[] = ['equipe', 'admin'], TOUS: Role[] = [...CLIENTS, ...TERRAIN];
+/** Un écran n'est dessiné que pour les comptes qui y ont droit. Le vrai contrôle est refait dans les règles. */
+function Garde({ roles, children }: { roles: Role[]; children: ReactElement }) {
+  const c = useSyncExternalStore(abonner, connecte); const moi = useMoi(); const q = useLire(c ? 'moi' : null);
+  if (!c) return <Navigate to="/connexion" replace />;
+  if (!moi) return <Page titre=""><Attente q={q}>{() => null}</Attente></Page>;
+  if (!moi.utilisateur.nom) return <Navigate to="/profil" replace />;
+  return roles.includes(moi.utilisateur.role) ? children : <Navigate to={accueilDe(moi.utilisateur.role)} replace />;
+}
+const Un: FC<{ C: FC<{ id: string }> }> = ({ C: X }) => { const { id } = useParams(); return <X key={id} id={id!} />; };
+const Famille = () => { const { famille } = useParams(); return <B.Explorer key={famille} famille={famille} />; };
+const Infos = () => { const { quoi } = useParams(); return <D.Informations quoi={quoi === 'entreprise' || quoi === 'petrole' ? quoi : 'client'} />; };
+function Depart() { const moi = useMoi(); const q = useLire(connecte() ? 'moi' : null); if (!connecte()) return <Navigate to={accueil.lire().vu ? '/connexion' : '/decouvrir'} replace />; return moi ? <Navigate to={moi.utilisateur.nom ? accueilDe(moi.utilisateur.role) : '/profil'} replace /> : <Page titre=""><Attente q={q}>{() => null}</Attente></Page>; }
+
+type R = [string, ReactElement];
+const LIBRES: R[] = [['/decouvrir', <D.Decouvrir />], ['/connexion', <D.Connexion />], ['/code', <D.Code />], ['/profil', <D.Profil />], ['/informations/:quoi', <Infos />], ['/confidentialite', <M.Confidentialite />]];
+const GARDES: [Role[], R[]][] = [
+  [CLIENTS, [
+    ['/accueil', <B.Accueil />], ['/recherche', <B.Recherche />], ['/explorer', <B.Explorer />], ['/explorer/:famille', <Famille />], ['/article/:id', <Un C={B.FicheArticle} />], ['/avis/:id', <Un C={B.AvisPage} />], ['/favoris', <B.Favoris />], ['/panier', <B.Panier />],
+    ['/commander', <C.Commander />], ['/commander/adresse', <C.Adresses choisir />], ['/commander/frequence', <C.FrequencePage />], ['/commander/paiement', <C.PaiementPage />], ['/commande-validee/:id', <Un C={C.Validee} />], ['/commandes', <C.Commandes />], ['/commande/:id', <Un C={C.Suivi} />], ['/reception/:id', <Un C={C.Reception} />], ['/abonnements', <C.Abonnements />], ['/adresses', <C.Adresses />], ['/moyens', <C.Moyens />],
+    ['/vendre', <V.Vendre />], ['/vendre/quantite', <V.VendreQuantite />], ['/vendre/lieu', <V.VendreLieu />], ['/vendre/recap', <V.VendreRecap />], ['/collecte/:id', <Un C={V.Collecte} />], ['/confirmer/:id', <Un C={V.Confirmer} />], ['/recu/:id', <Un C={V.Recu} />], ['/gains', <V.Gains />], ['/petrole', <P.Petrole />],
+  ]],
+  [TERRAIN, [['/tournee', <E.Tournee />], ['/arret/:id', <Un C={E.ArretPage} />], ['/pesees', <E.Pesees />], ['/peser/:id', <Un C={E.Peser} />], ['/livraisons', <E.Livraisons />]]],
+  [['petrole'], [['/permis', <P.PermisPage />], ['/lots', <P.Lots />], ['/lot/:id', <Un C={P.LotPage} />], ['/ceder', <P.Ceder />], ['/manifestes', <P.Manifestes />], ['/manifeste/:id', <Un C={P.Manifeste} />]]],
+  [['admin'], [['/admin/activite', <A.Activite />], ['/admin/permis', <A.AdminPermis />], ['/admin/permis/:id', <Un C={A.AdminPermisUn} />], ['/admin/prix', <A.AdminPrix />], ['/admin/stock', <A.Stock />], ['/admin/membres', <A.Membres />], ['/admin/registre', <A.Registre />], ['/admin/journal', <A.Journal />]]],
+  [TOUS, [['/compte', <M.Compte />], ['/comptes', <M.Comptes />], ['/notifications', <M.Notifications />], ['/donnees', <M.Donnees />], ['/aide', <M.Aide />]]],
+];
+/** IonRouterOutlet n'accepte que des <Route>, jamais `false` ni `null` : une seule liste, sans condition. */
+const ROUTES = [<Route key="/" path="/" element={<Depart />} />, ...LIBRES.map(([p, e]) => <Route key={p} path={p} element={e} />), ...GARDES.flatMap(([roles, l]) => l.map(([p, e]) => <Route key={p} path={p} element={<Garde roles={roles}>{e}</Garde>} />)), <Route key="*" path="*" element={<Navigate to="/" replace />} />];
+
+export default function App() {
+  const role = useMoi()?.utilisateur.role;
+  return <IonApp><IonReactRouter><RetourAndroid role={role} /><IonRouterOutlet>{ROUTES}</IonRouterOutlet></IonReactRouter><Messages /></IonApp>;
+}

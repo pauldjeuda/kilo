@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- photo prise pour une collecte, fichier exporté, mise à jour téléchargée -->
+    <external-files-path name="photos" path="." />
+    <cache-path name="cache" path="." />
+</paths>

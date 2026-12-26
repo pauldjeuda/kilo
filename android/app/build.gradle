@@ -1,0 +1,67 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace = "cm.kilo.app"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "cm.kilo.app"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode = Integer.parseInt((project.findProperty("versionCode") ?: "1").toString())
+        versionName = (project.findProperty("versionName") ?: "1.0").toString()
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        // La clé n'est jamais dans le dépôt : elle arrive par les secrets de GitHub (docs/CLE-DE-SIGNATURE.md)
+        release {
+            if (System.getenv("KILO_KEYSTORE")) {
+                storeFile file(System.getenv("KILO_KEYSTORE"))
+                storePassword System.getenv("KILO_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KILO_KEY_ALIAS") ?: "kilo"
+                keyPassword System.getenv("KILO_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+    lint { abortOnError true; checkReleaseBuilds false }
+    // direct : fichier APK donné hors magasin ; play : version pour Google Play, sans mise à jour intégrée
+    flavorDimensions = ["edition"]
+    productFlavors {
+        direct { dimension "edition" }
+        play { dimension "edition" }
+    }
+    buildTypes {
+        release {
+            if (System.getenv("KILO_KEYSTORE")) signingConfig signingConfigs.release
+            // code réduit et ressources inutiles retirées : fichier plus petit
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+

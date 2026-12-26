@@ -1,0 +1,26 @@
+# Lancer : docker compose -f server/compose.yml --env-file server/.env up -d --build
+name: kilo
+services:
+  base:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_USER: kilo, POSTGRES_DB: kilo, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?à remplir dans server/.env}" }
+    volumes: ["donnees:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U kilo"], interval: 10s, retries: 6 }
+  serveur:
+    build: { context: .., dockerfile: server/Dockerfile }
+    restart: unless-stopped
+    env_file: .env
+    depends_on: { base: { condition: service_healthy } }
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  # certificat https automatique ; seul ce service est visible d'internet
+  entree:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: caddy reverse-proxy --from "${DOMAINE:?à remplir dans server/.env}" --to serveur:3000
+    ports: ["80:80", "443:443"]
+    volumes: ["certificats:/data"]
+    depends_on: [serveur]
+volumes: { donnees: {}, certificats: {} }
