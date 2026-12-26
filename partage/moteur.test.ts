@@ -1,5 +1,7 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { baseMemoire, type Base } from './base';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { PGlite } from '@electric-sql/pglite';
+import { baseMemoire, baseSql, type Base, type Moteur } from './base';
+import { MIGRATIONS, TABLES } from './modele';
 import { CRENEAUX, preparer } from './catalogue';
 import { comparerFrequences, fraisLivraison, jourDe, montantMatiere, prochaineLivraison, prochainsJours, telephone } from './calculs';
 import { executer, verifierJournal, type Contexte } from './noyau';
@@ -25,9 +27,21 @@ const vente = { matiere: 'sachet', estime_g: 5000, quartier: 'Makepe', repere: '
 const pesee = { balance: 'balance-1', seche: true, sansPvc: true, sansDanger: true } as const;
 const achat = { adresse: { nom: 'Atelier', quartier: 'Bonabéri', repere: 'Face à la station' }, jour: '2026-12-29', creneau: CRENEAUX[0], operateur: 'mtn', telephone: '677000000' } as const;
 
+/** Les mêmes règles sont essayées sur les trois bases : mémoire, SQLite (téléphone) et PostgreSQL (serveur). */
+function moteurSql(signe: (n: number) => string, tout: (sql: string, v: never[]) => Promise<never[]>): Moteur {
+  const m: Moteur = { signe, tout: tout as never, async executer(q, v) { await tout(q, v as never[]); }, async transaction(f) { await tout('BEGIN', []); try { const r = await f({ ...m, transaction: (g) => g(m) }); await tout('COMMIT', []); return r; } catch (e) { await tout('ROLLBACK', []); throw e; } } }; return m;
+}
+async function sqlite() {
+  const { DatabaseSync } = (process as unknown as { getBuiltinModule(n: string): { DatabaseSync: new (f: string) => { exec(s: string): void; prepare(s: string): { all(...v: never[]): never[] } } } }).getBuiltinModule('node:sqlite');
+  const d = new DatabaseSync(':memory:'); d.exec('PRAGMA foreign_keys = ON'); for (const q of MIGRATIONS.flat()) d.exec(q); return baseSql(moteurSql(() => '?', async (q, v) => d.prepare(q).all(...v)));
+}
+let pg: PGlite | undefined; afterAll(() => pg?.close());
+async function postgres() { pg ??= new PGlite(); await pg.exec('DROP SCHEMA public CASCADE; CREATE SCHEMA public;'); for (const q of MIGRATIONS.flat()) await pg.query(q); return baseSql(moteurSql((n) => `$${n}`, async (q, v) => (await pg!.query(q, v)).rows as never[])); }
+
+describe.each([['mémoire', async () => baseMemoire()], ['SQLite', sqlite], ['PostgreSQL', postgres]] as const)('règles sur %s', (_nom, ouvrir) => {
 let b: Base, k: ReturnType<typeof banc>, admin: Utilisateur, equipe: Utilisateur, vendeur: Utilisateur, client: Utilisateur;
 beforeEach(async () => {
-  b = baseMemoire(); k = banc(b);
+  b = await ouvrir(); k = banc(b);
   await preparer(b, { stock: true, membres: [{ nom: 'Awa Admin', telephone: '+237670000001', role: 'admin' }, { nom: 'Paul Équipe', telephone: '+237670000002', role: 'equipe' }], balances: [{ numero: 'B-04', valable: '2027-03-12' }, { numero: 'B-05', valable: '2026-01-01' }] }, k.c.maintenant().toISOString());
   [admin] = await b.liste('utilisateur', { role: 'admin' }); [equipe] = await b.liste('utilisateur', { role: 'equipe' });
   vendeur = await k.inscrire('691234567', 'Mireille Ekambi'); client = await k.inscrire('677000000', 'Simon Pavés', 'entreprise');
@@ -155,4 +169,34 @@ describe('contrôle', () => {
     expect(await k.fait(admin, 'registre', { du: '2026-12-01', au: '2026-12-31' })).toMatchObject([{ sens: 'Entrée', quantite_kg: 5.4 }]); expect((await k.fait(admin, 'activite')).verse).toBe(324); k.avancer(91 * 86400_000); await nettoyer(k.c);
   });
   it('ferme l\'administration à tous les autres', async () => { for (const u of [vendeur, client, equipe]) for (const n of ['activite', 'permisListe', 'journal', 'membres'] as const) await expect(k.fait(u, n)).rejects.toThrow(/accès/); });
+});
+
+describe('relecture', () => {
+  const payer = async (cle?: string) => { const c = await k.fait(vendeur, 'declarerCollecte', { ...vente, photo: PHOTO }, cle); await k.fait(equipe, 'accepterCollecte', { id: c.id, minutes: 25 }); await k.fait(equipe, 'peser', { id: c.id, poids_g: 5400, ...pesee, photo: PHOTO }); await k.fait(vendeur, 'repondrePesee', { id: c.id, accord: true }); return c; };
+  const lotE = { nature: 'boues', quantite: 12, contenant: 'Citerne', quartier: 'Bonabéri', lieu: 'Quai 3, porte B', ferme: true } as const;
+  const permis = async (u: Utilisateur, numero = 'MINEPDED-118') => { const p = await k.fait(u, 'envoyerPermis', { numero, fin: '2027-06-01', fichier: PHOTO }); await k.fait(admin, 'verifierPermis', { id: p.id, accord: true, numeroConfirme: true, nomConfirme: true, second_avis: 'Jean Mbarga' }); };
+  it('compte supprimé : le numéro ne reste nulle part', async () => {
+    await payer('cle-9'); await k.fait(vendeur, 'reglerCompte', { nom: 'Mireille Ekambi' }); await k.fait(null, 'demanderCode', { telephone: '691234567', consentement: true }); await k.fait(vendeur, 'supprimerCompte');
+    for (const t of Object.keys(TABLES) as (keyof typeof TABLES)[]) { const x = JSON.stringify(await b.liste(t)); expect(x, t).not.toContain('691234567'); expect(x, t).not.toContain('Ekambi'); expect(x, t).not.toContain('Après le carrefour'); }
+  });
+  it('photos effacées après 90 jours, celle de la balance aussi', async () => { await payer(); expect(await b.liste('fichier')).toHaveLength(2); k.avancer(91 * 86400_000); await nettoyer(k.c); expect(await b.liste('fichier')).toHaveLength(0); });
+  it('refus avec photo : celle du vendeur ne reste pas oubliée', async () => { const c = await k.fait(vendeur, 'declarerCollecte', { ...vente, photo: PHOTO }); await k.fait(equipe, 'accepterCollecte', { id: c.id, minutes: 25 }); await k.fait(equipe, 'refuserMatiere', { id: c.id, motif: 'Mouillé', photo: PHOTO }); expect(await b.liste('fichier')).toHaveLength(1); });
+  it('renouveler son permis ne ferme pas l\'accès de l\'ancien', async () => {
+    const r = await k.inscrire('699000002', 'Recycleur', 'petrole'); await permis(r); expect((await k.fait(r, 'lots')).ouvert).toBe(true);
+    const n = await k.fait(r, 'envoyerPermis', { numero: 'MINEPDED-200', fin: '2028-06-01', fichier: PHOTO }); expect((await k.fait(r, 'lots')).ouvert).toBe(true); await k.fait(admin, 'verifierPermis', { id: n.id, accord: false, motif: 'Illisible' }); expect((await k.fait(r, 'lots')).ouvert).toBe(true);
+  });
+  it('changer d\'entreprise après le contrôle referme l\'accès', async () => { const r = await k.inscrire('699000002', 'Recycleur', 'petrole'); await permis(r); await k.fait(r, 'completerProfil', { nom: 'Rose', quartier: 'Akwa', profil: 'petrole', majeur: true, organisation: { nom: 'Autre société', rccm: 'RC/AUTRE', niu: 'M999999' } }); expect((await k.fait(r, 'lots')).ouvert).toBe(false); });
+  it('ne quitte pas un transport dangereux en cours', async () => {
+    const p = await k.inscrire('699000001', 'Dépôt', 'petrole'), r = await k.inscrire('699000002', 'Recycleur', 'petrole'); await permis(r); const l = await k.fait(p, 'publierLot', lotE); const o = await k.fait(r, 'offrir', { lot: l.id, sens: 'achat', montant: 1000, jour: '2027-01-05' }); await k.fait(p, 'repondreOffre', { id: o.id, accord: true });
+    await expect(k.fait(p, 'supprimerCompte')).rejects.toThrow(/lot/); await expect(k.fait(r, 'supprimerCompte')).rejects.toThrow(/lot/); await expect(k.fait(r, 'completerProfil', { nom: 'Rose', quartier: 'Akwa', profil: 'client', majeur: true })).rejects.toThrow(/lot/);
+  });
+  it('client absent : la livraison revient au dépôt et le stock est rendu', async () => { const c = await k.fait(client, 'commander', { ...achat, frequence: 'une_fois', lignes: [{ type: 'matiere', ref: 'sachet', quantite: 5000 }] }); await k.fait(equipe, 'partirLivrer', { id: c.id, minutes: 20 }); await k.fait(equipe, 'rapporter', { id: c.id, motif: 'Client absent' }); expect((await b.lire('commande', c.id))!.etat).toBe('annulee'); expect((await b.lire('matiere', 'sachet'))!.stock_g).toBe(142_000); });
+  it('membre désactivé : ses arrêts repartent à l\'équipe', async () => { const c = await k.fait(vendeur, 'declarerCollecte', vente); await k.fait(equipe, 'accepterCollecte', { id: c.id, minutes: 25 }); await k.fait(admin, 'activerMembre', { id: equipe.id, actif: false }); expect(await b.lire('collecte', c.id)).toMatchObject({ etat: 'demandee', equipe_id: null }); });
+  it('gros poids : pesée en plusieurs fois possible, avec photo', async () => { const c = await k.fait(vendeur, 'declarerCollecte', { ...vente, estime_g: 400_000 }); await k.fait(equipe, 'accepterCollecte', { id: c.id, minutes: 25 }); await expect(k.fait(equipe, 'peser', { id: c.id, poids_g: 400_000, ...pesee })).rejects.toThrow(/photo/); await k.fait(equipe, 'peser', { id: c.id, poids_g: 400_000, ...pesee, photo: PHOTO }); });
+  it('refuse un prix d\'achat vidé par erreur', async () => { await expect(k.fait(admin, 'fixerPrix', { prix: [{ id: 'sachet', achat: 0, vente: 110 }] })).rejects.toThrow(/prix d'achat/); });
+  it('limite les codes demandés pour un même numéro dans la journée', async () => { let n = 0; for (let i = 0; i < 25; i++) { k.avancer(61_000); await k.fait(null, 'demanderCode', { telephone: '699999999', consentement: true }).then(() => n++, () => undefined); } expect(n).toBeLessThanOrEqual(20); });
+  it('paiement refusé puis accepté : la seconde demande a sa propre clé', async () => {
+    k.etat.paiement = 'en_attente'; const c = await k.fait(vendeur, 'declarerCollecte', vente); await k.fait(equipe, 'accepterCollecte', { id: c.id, minutes: 25 }); await k.fait(equipe, 'peser', { id: c.id, poids_g: 5400, ...pesee }); await k.fait(vendeur, 'repondrePesee', { id: c.id, accord: true }); await paiementRecu(k.c, { cle: k.paiements[0], etat: 'echec', reference: null }); await k.fait(vendeur, 'repondrePesee', { id: c.id, accord: true }); expect(new Set(k.paiements).size).toBe(2);
+  });
+});
 });

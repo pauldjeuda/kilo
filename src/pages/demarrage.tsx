@@ -62,8 +62,8 @@ export function Code() {
 
 type Quoi = 'client' | 'entreprise' | 'petrole';
 export function Profil() {
-  const aller = useAller(); const [p, setP] = useState<Quoi>('client');
-  return <Page pied={<Bouton faire={() => aller(`/informations/${p}`)}>Continuer</Bouton>} piedLibre>
+  const aller = useAller(); const moi = useMoi()?.utilisateur; const change = !!moi?.nom; const [choisi, setP] = useState<Quoi | null>(null); const p = choisi ?? (moi && ['entreprise', 'petrole'].includes(moi.role) ? moi.role as Quoi : 'client');
+  return <Page titre={change ? 'Changer de profil' : undefined} retour={change ? '/compte' : undefined} pied={<Bouton faire={() => aller(`/informations/${p}`)}>Continuer</Bouton>} piedLibre>
     <h1 className="t1 g" style={{ paddingTop: 22 }}>Vous venez pour quoi ?</h1><p className="doux" style={{ fontSize: 16 }}>Vous pourrez changer plus tard.</p>
     <div className="col" role="radiogroup" aria-label="Profil">{RAISONS.map(([k, i, a, b]) => <button key={k} type="button" role="radio" aria-checked={p === k} onClick={() => setP(k)} style={{ textAlign: 'left', border: `2px solid ${p === k ? 'var(--noir)' : 'transparent'}`, borderRadius: 28, background: 'var(--fond)', padding: '6px 18px 6px 8px', display: 'flex', alignItems: 'center', gap: 12 }}><Image n={i} t={106} /><span><span className="t2" style={{ display: 'block' }}>{a}</span><span className="doux petit">{b}</span></span></button>)}</div>
   </Page>;
@@ -79,6 +79,7 @@ export function Informations({ quoi }: { quoi: Quoi }) {
   return <Page titre="Vos informations" retour={u?.nom ? '/compte' : '/profil'} pied={<Bouton faire={envoyer}>{u?.nom ? 'Enregistrer' : 'Commencer'}</Bouton>}>
     <Champ nom="Votre nom" v={f.nom} changer={m('nom')} aide="Prénom et nom" max={60} /><Liste nom="Votre quartier à Douala" v={f.quartier} options={QUARTIERS} changer={m('quartier')} />
     {quoi !== 'client' && <><hr className="trait" /><Champ nom="Nom de l'entreprise" v={f.o} changer={m('o')} max={80} /><Champ nom="Numéro RCCM" v={f.rccm} changer={m('rccm')} aide="RC/DLA/2026/B/0000" max={40} /><Champ nom="Numéro de contribuable (NIU)" v={f.niu} changer={m('niu')} max={40} /><p className="doux petit">{ENTREPRISES[quoi]}</p></>}
+    {u?.nom && <Bouton plein genre="g" vers="/profil">Changer de profil</Bouton>}
     <Coche on={f.majeur} changer={(v) => setF((x) => ({ ...x, majeur: v }))}>J'ai 18 ans ou plus</Coche>
   </Page>;
 }

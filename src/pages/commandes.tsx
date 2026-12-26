@@ -104,7 +104,7 @@ function DonnerAvis({ commande, produit, nom }: { commande: string; produit: str
 }
 export function Reception({ id }: { id: string }) {
   const q = useLire('commande', { id }); const p = usePaiement(); const aller = useAller(); const [pb, setPb] = useState<string | null>(null); const k = q.d; const pret = k?.etat === 'a_payer'; const c = useLire('catalogue');
-  useEffect(() => { if (k && ['payee', 'annulee'].includes(k.etat)) aller.remplacer(`/commande/${id}`); }, [k, id, aller]);
+  useEffect(() => { if (k && ['payee', 'annulee'].includes(k.etat)) aller.remplacerDepuis(`/reception/${id}`, `/commande/${id}`); }, [k, id, aller]);
   const payer = async () => { const r = await tenter(() => appeler('payerCommande', { id, operateur: p.operateur, telephone: p.telephone })); if (r?.etat === 'payee') dire('Commande payée, merci'); else if (r) dire('Validez le paiement sur votre téléphone'); };
   return <Page titre="Vérifier et payer" retour={`/commande/${id}`} pied={k && <><Bouton genre="g" faire={() => setPb('')}>Un problème</Bouton><Bouton faire={payer} bloque={!pret || !p.telephone}>Payer {francs(k.total)}</Bouton></>}
     feuille={pb !== null && <Feuille titre="Que se passe-t-il ?" fermer={() => setPb(null)}><Champ nom="Expliquez en quelques mots" long v={pb} changer={setPb} aide="Il manque un sac, le bac est cassé" max={300} /><p className="doux petit">L'équipe et un responsable sont prévenus. Ne payez pas tant que ce n'est pas réglé.</p><div className="rang"><Bouton genre="g" faire={() => setPb(null)}>Retour</Bouton><Bouton faire={async () => { if (await tenter(() => appeler('signalerProbleme', { id, texte: pb }), 'Un responsable est prévenu')) setPb(null); }}>Envoyer</Bouton></div></Feuille>}>

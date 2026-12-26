@@ -61,7 +61,8 @@ export async function creer(source: Source, reglages: Reglages, heure?: () => Da
   @Module({ controllers: [Api], providers: [{ provide: Kilo, useValue: kilo }] }) class Racine {}
   const app = await NestFactory.create<NestExpressApplication>(Racine, { rawBody: true, logger: ['error', 'warn'] });
   app.set('trust proxy', 1); app.use(helmet()); app.enableCors({ origin: reglages.origines, methods: ['GET', 'POST'], allowedHeaders: ['Content-Type', 'Authorization', 'X-Cle'], maxAge: 86400 }); app.useBodyParser('json', { limit: '3mb' });
+  // au Cameroun, beaucoup de téléphones partagent la même adresse internet : la vraie limite est par numéro (partage/regles.ts), celle-ci arrête les robots
   const limite = (minutes: number, limit: number) => rateLimit({ windowMs: minutes * 60_000, limit, standardHeaders: 'draft-7', legacyHeaders: false, message: { message: 'Trop de demandes. Patientez une minute.' } });
-  app.use('/api/demanderCode', limite(10, 8)); app.use('/api/verifierCode', limite(10, 30)); app.use('/api', limite(1, 180)); app.useGlobalFilters(new Erreurs()); app.enableShutdownHooks();
+  app.use('/api/demanderCode', limite(10, 40)); app.use('/api/verifierCode', limite(10, 120)); app.use('/api', limite(1, 1200)); app.useGlobalFilters(new Erreurs()); app.enableShutdownHooks();
   return { app, kilo };
 }

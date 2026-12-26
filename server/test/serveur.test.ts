@@ -40,6 +40,6 @@ describe('serveur', () => {
     const p = await request(s.app.getHttpServer()).get('/sante').set('Origin', 'https://pirate.example'); expect(p.headers['access-control-allow-origin']).toBeUndefined(); expect(p.headers['x-powered-by']).toBeUndefined();
   });
   it('ne donne jamais le code d\'un membre de l\'équipe à celui qui le demande', async () => { await src.query("DELETE FROM code"); const r = await api('demanderCode', { telephone: '670000001', consentement: true }); expect(r.body.valeur.code).toBeNull(); });
-  it('limite les demandes de code', async () => { let n = 0; for (let i = 0; i < 12; i++) if ((await api('demanderCode', { telephone: `69800000${String(i).padStart(2, '0')}`.slice(0, 9), consentement: true })).status === 429) n++; expect(n).toBeGreaterThan(0); });
+  it('limite les demandes de code', async () => { let n = 0; for (let i = 0; i < 50; i++) if ((await api('demanderCode', { telephone: `69800000${String(i).padStart(2, '0')}`.slice(0, 9), consentement: true })).status === 429) n++; expect(n).toBeGreaterThan(0); });
   it('ne démarre pas en service sans SMS ni paiement', () => { expect(() => lireReglages({ ...ENV, KILO_MODE: 'service' })).toThrow(/SMS_URL.*PAIEMENT_SECRET/); expect(() => lireReglages({})).toThrow(/DATABASE_URL/); });
 });

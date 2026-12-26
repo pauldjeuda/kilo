@@ -48,10 +48,10 @@ export async function demarrer() {
   window.setInterval(() => { if (document.visibilityState === 'visible') void reveil(); }, surPlace ? 60_000 : 20_000);
 }
 let dernierJour = new Date().toDateString();
-/** Retour au premier plan, ou minute qui passe : nouvelle journée, abonnements à préparer, nouvelles du serveur. */
+/** Retour au premier plan, ou minute qui passe : « dans 12 minutes » avance, nouvelle journée, abonnements à préparer, nouvelles du serveur. */
 async function reveil() {
   const j = new Date().toDateString();
-  if (surPlace) { if (j === dernierJour) return; dernierJour = j; await enOrdre(() => echeances(contexte())); } else await envoyerAttente();
+  if (surPlace) { if (j !== dernierJour) { dernierJour = j; await enOrdre(() => echeances(contexte())); } } else await envoyerAttente();
   rafraichir();
 }
 
@@ -60,7 +60,7 @@ export const connecte = () => !!jeton;
 let seance = 0;
 /** La clé change avec la personne connectée : rien d'un compte ne peut apparaître dans un autre. */
 export const cleDe = (nom: string | null, entree?: unknown) => `${seance}:${nom}:${JSON.stringify(entree ?? {})}`;
-async function garderJeton(j: string | null) { seance++; jeton = j; await coffre.ecrire('jeton', j); caches.clear(); rafraichir(); }
+async function garderJeton(j: string | null) { seance++; jeton = j; await coffre.ecrire('jeton', j); caches.clear(); for (const n of GARDEES) await coffre.ecrire(`garde.${n}`, null); rafraichir(); }
 export async function ouvrirSession(j: string) { await garderJeton(j); }
 export async function fermerSession() { const j = jeton; if (j) await appeler('quitter', { jeton: j }).catch(() => undefined); await garderJeton(null); }
 export const oublierSession = () => garderJeton(null);
@@ -94,14 +94,17 @@ async function distant<N extends Nom>(nom: N, entree: unknown, cle: string | und
 /** Ces lectures restent disponibles sans réseau : ce dont l'équipe a besoin pour finir sa tournée. */
 const GARDEES = new Set<Nom>(['moi', 'tournee', 'balances', 'catalogue']);
 
-export async function appeler<N extends Nom>(nom: N, entree?: Entree<N>, cle = id()): Promise<Sortie<N>> {
-  const ecrit = REGLES[nom].ecrit;
+/** Une demande restée sans réponse garde sa clé : si la personne réessaie, le serveur reconnaît la même et ne commande pas deux fois. */
+const sansReponse = new Map<string, string>();
+export async function appeler<N extends Nom>(nom: N, entree?: Entree<N>, cleVoulue?: string): Promise<Sortie<N>> {
+  const ecrit = REGLES[nom].ecrit; const quoi = ecrit && !surPlace ? cleDe(nom, entree) : ''; const cle = cleVoulue ?? sansReponse.get(quoi) ?? id();
   if (surPlace) { const r = (await enOrdre(async () => { const c = contexte(); return executer(c, await personne(c, jeton), REGLES[nom] as never, entree, ecrit ? cle : undefined); })) as Sortie<N>; if (ecrit && nom !== 'quitter') { if (nom === 'completerProfil') await relireMoi(); rafraichir(); } return r; }
   try {
-    const r = await distant(nom, entree, ecrit ? cle : undefined);
+    const r = await distant(nom, entree, ecrit ? cle : undefined); sansReponse.delete(quoi);
     if (ecrit && nom !== 'quitter') { if (nom === 'completerProfil') await relireMoi(); rafraichir(); } else if (GARDEES.has(nom)) await coffre.ecrire(`garde.${nom}`, JSON.stringify(r));
     return r;
   } catch (e) {
+    if (quoi) { if (e instanceof Refus) sansReponse.delete(quoi); else sansReponse.set(quoi, cle); }
     if (e instanceof SansReseau && GARDEES.has(nom)) { const g = await coffre.lire(`garde.${nom}`); if (g) return JSON.parse(g) as Sortie<N>; }
     throw e;
   }

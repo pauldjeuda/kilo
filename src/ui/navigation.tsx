@@ -11,6 +11,8 @@ export function useAller() {
   return useMemo(() => Object.assign((p: string) => { taireErreur(); v.current.push(p, 'forward', 'push'); }, {
     menu: (p: string) => { if (location.pathname !== p) v.current.push(p, 'none', 'replace'); },
     remplacer: (p: string) => v.current.push(p, 'forward', 'replace'),
+    /** Remplace l'écran `ici`, seulement s'il est encore devant : un écran gardé en arrière-plan ne doit déplacer personne. */
+    remplacerDepuis: (ici: string, p: string) => { if (location.pathname === ici) v.current.push(p, 'forward', 'replace'); },
     repartir: (p: string) => v.current.push(p, 'root', 'replace'),
     retour: (sinon: string) => { if (v.current.canGoBack()) v.current.goBack(); else v.current.push(sinon, 'back', 'replace'); },
   }), []);

@@ -12,6 +12,14 @@ appId: cm.kilo.app
 - tapOn: { text: "J.accepte que mon numéro.*", point: "4%,50%" }
 - tapOn: "Recevoir le code"
 - extendedWaitUntil: { visible: "Votre code : .*", timeout: 20000 }
+# un refus en pleine écriture (nouvel envoi trop rapide) ne doit pas bloquer la base du téléphone
+- tapOn: "Retour"
+- extendedWaitUntil: { visible: "Entrez votre numéro", timeout: 20000 }
+- tapOn: "Recevoir le code"
+- extendedWaitUntil: { visible: "Attendez.*", timeout: 20000 }
+- extendedWaitUntil: { visible: "jamais affiché", timeout: 61000, optional: true }
+- tapOn: "Recevoir le code"
+- extendedWaitUntil: { visible: "Votre code : .*", timeout: 20000 }
 - copyTextFrom: "Votre code : .*"
 - takeScreenshot: captures/2-code
 - tapOn: "Code à 4 chiffres"

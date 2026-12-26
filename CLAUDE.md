@@ -10,5 +10,6 @@ Répondre en français, simplement : l'utilisateur débute. Interface en frança
 - « Pas de réseau » seulement si le téléphone le confirme.
 - `IonRouterOutlet` n'accepte que des `<Route>`, jamais `false` ni `null`.
 - Aucun secret dans Git. La clé de signature reste dans les secrets GitHub.
-- Avant de pousser : `npm run verifier`, puis `scripts/parcours.py` en 320, 390 et 430 px.
+- Avant de pousser : `npm run verifier`, puis `scripts/parcours.py` en 320, 390 et 430 px, et `scripts/cas.py` (annulations, refus, chaque bouton de chaque écran ; environ 10 minutes).
+- Les règles sont testées sur trois bases : mémoire, SQLite et PostgreSQL. Un écran gardé en arrière-plan ne doit jamais déplacer la personne (`remplacerDepuis`).
 - Pousser sur `main` publie une version.

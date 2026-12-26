@@ -35,21 +35,38 @@ const attendre = (etat: string, permis: string[], message: string) => { if (!per
 
 /** Le permis le plus récent ; `actif` seulement s'il est vérifié ET non expiré, à l'instant de la demande. */
 async function monPermis(c: Contexte, u: Utilisateur) {
-  if (!u.organisation_id) return { permis: null as Permis | null, actif: false };
-  const p = (await c.base.liste('permis', { organisation_id: u.organisation_id }, { tri: 'cree_le', inverse: true, limite: 1 }))[0] ?? null;
-  return { permis: p, actif: p?.etat === 'valide' && p.fin >= aujourdhui(c) };
+  if (!u.organisation_id) return { permis: null as Permis | null, actif: false, controle: false };
+  const l = await c.base.liste('permis', { organisation_id: u.organisation_id }, { tri: 'cree_le', inverse: true }); const bon = l.find((p) => p.etat === 'valide' && p.fin >= aujourdhui(c));
+  // un renouvellement en cours de contrôle ne ferme pas l'accès donné par l'ancien permis
+  return { permis: bon ?? l[0] ?? null, actif: !!bon, controle: l.some((p) => p.etat === 'en_attente') };
 }
+/** Un transport de déchets dangereux commencé engage les deux entreprises jusqu'à la réception. */
+async function lotsEngages(c: Contexte, organisation: string) {
+  const lots = await c.base.liste('lot', { etat: ['accepte', 'remis', 'charge'] }); const miennes = new Set((await c.base.liste('offre', { repreneur_id: organisation, etat: 'acceptee' })).map((o) => o.lot_id));
+  return lots.some((l) => l.producteur_id === organisation || miennes.has(l.id));
+}
+/** Retire les lots en vente et les offres sans réponse d'une entreprise qui quitte cet espace. */
+async function quitterPetrole(c: Contexte, organisation: string) {
+  if (await lotsEngages(c, organisation)) throw new Refus('etat', 'Terminez d\'abord le lot pétrolier en cours, jusqu\'à la réception.');
+  for (const l of await c.base.liste('lot', { producteur_id: organisation, etat: 'ouvert' })) { await c.base.modifier('lot', l.id, { etat: 'retire' }); await refuserOffres(c, l, null); }
+  for (const o of await c.base.liste('offre', { repreneur_id: organisation, etat: 'envoyee' })) await c.base.modifier('offre', o.id, { etat: 'refusee' });
+}
+async function refuserOffres(c: Contexte, l: Lot, sauf: string | null) { for (const x of await c.base.liste('offre', { lot_id: l.id, etat: 'envoyee' })) if (x.id !== sauf) { await c.base.modifier('offre', x.id, { etat: 'refusee' }); await prevenir(c, x.auteur_id, 'Offre non retenue', l.numero, '/lots', NATURES[l.nature].image); } }
 async function exigerPermis(c: Contexte, u: Utilisateur) { if (!(await monPermis(c, u)).actif) throw new Refus('interdit', 'Un permis environnemental vérifié et valable est nécessaire.'); }
 const monOrganisation = (u: Utilisateur) => { if (!u.organisation_id) throw new Refus('interdit', 'Ajoutez votre entreprise pour continuer.'); return u.organisation_id; };
 
 // ---------- connexion
-const DUREE_CODE = 10 * 60_000, ESSAIS = 5, RENVOI = 60_000, DUREE_SESSION = 90 * 86400_000;
+const DUREE_CODE = 10 * 60_000, ESSAIS = 5, RENVOI = 60_000, DUREE_SESSION = 90 * 86400_000, CODES_JOUR = 20;
 const secretCode = (tel: string, code: string) => empreinte(`${tel}:${code}`);
 
 const demanderCode = action('public', z.object({ telephone: zTel, consentement: z.literal(true, { error: 'Votre accord est nécessaire pour créer un compte.' }) }), async (c, e) => {
   const t = c.maintenant().getTime(); const deja = await c.base.lire('code', e.telephone);
   const reste = deja ? Math.ceil((Date.parse(deja.envoye_le) + RENVOI - t) / 1000) : 0;
   if (reste > 0) throw new Refus('etat', `Attendez ${reste} secondes avant de demander un nouveau code.`);
+  // sans cette limite, un robot patient finirait par deviner un code à 4 chiffres
+  const cj = `code:${aujourdhui(c)}:${empreinte(e.telephone).slice(0, 24)}`; const n = (await c.base.lire('compteur', cj))?.valeur ?? 0;
+  if (n >= CODES_JOUR) throw new Refus('etat', 'Trop de codes demandés aujourd\'hui pour ce numéro. Réessayez demain.');
+  if (n) await c.base.modifier('compteur', cj, { valeur: n + 1 }); else await c.base.ajouter('compteur', { id: cj, valeur: 1 });
   const code = c.code();
   const l = { empreinte: secretCode(e.telephone, code), essais: 0, envoye_le: iso(c), expire_le: new Date(t + DUREE_CODE).toISOString() };
   if (deja) await c.base.modifier('code', e.telephone, l); else await c.base.ajouter('code', { id: e.telephone, ...l });
@@ -95,6 +112,12 @@ const completerProfil = action('tous', z.object({
   if (u.role === 'admin' || u.role === 'equipe') throw new Refus('interdit', 'Ce compte est géré par l\'administration.');
   if (e.profil !== 'client' && !e.organisation && !u.organisation_id) throw new Refus('invalide', 'Indiquez votre entreprise.');
   let organisation_id = u.organisation_id;
+  if (u.role === 'petrole' && e.profil !== 'petrole' && organisation_id) await quitterPetrole(c, organisation_id);
+  if (e.organisation && organisation_id) {
+    const o = trouver(await c.base.lire('organisation', organisation_id), 'Entreprise');
+    // le permis a été contrôlé pour cette entreprise-là : si elle change, il est contrôlé de nouveau
+    if (o.nom !== e.organisation.nom || o.rccm !== e.organisation.rccm || o.niu !== e.organisation.niu) for (const p of await c.base.liste('permis', { organisation_id, etat: 'valide' })) { await c.base.modifier('permis', p.id, { etat: 'en_attente', second_avis: null, verifie_par: null, verifie_le: null }); await noter(c, u, 'Entreprise modifiée, permis à revoir', p.numero, `${o.nom} puis ${e.organisation.nom}`); await prevenirRole(c, 'admin', 'Permis à revoir', `${e.organisation.nom}, ${p.numero}`, `/admin/permis/${p.id}`, 'fut'); }
+  }
   if (e.organisation) { if (organisation_id) await c.base.modifier('organisation', organisation_id, e.organisation); else { organisation_id = c.id(); await c.base.ajouter('organisation', { id: organisation_id, ...e.organisation, cree_le: iso(c) }); } }
   await c.base.modifier('utilisateur', u.id, { nom: e.nom, quartier: e.quartier, role: e.profil, organisation_id });
   await noter(c, u, 'Compte complété', '', e.profil);
@@ -130,14 +153,19 @@ const mesDonnees = lecture('tous', rien, async (c, _e, u) => ({
 const supprimerCompte = action([...CLIENTS], rien, async (c, _e, u) => {
   const col = await c.base.liste('collecte', { vendeur_id: u.id }); const cde = await c.base.liste('commande', { client_id: u.id });
   if (col.some((k) => ['en_route', 'a_confirmer', 'versement'].includes(k.etat)) || cde.some((k) => ['en_route', 'a_payer', 'paiement'].includes(k.etat))) throw new Refus('etat', 'Terminez d\'abord la collecte ou la livraison en cours.');
+  if (u.organisation_id) await quitterPetrole(c, u.organisation_id);
   for (const k of col) { if (k.etat === 'demandee') await c.base.modifier('collecte', k.id, { etat: 'annulee' }); await c.base.modifier('collecte', k.id, { repere: '', telephone: '', photo_id: null }); }
   for (const k of cde) { if (k.etat === 'recue') await annuler(c, k, 'Compte supprimé'); await c.base.modifier('commande', k.id, { adresse: '', repere: '', telephone: '' }); }
   for (const a of await c.base.liste('abonnement', { client_id: u.id })) await c.base.modifier('abonnement', a.id, { actif: false, adresse: '', repere: '', telephone: '' });
   for (const t of ['adresse', 'favori', 'notification', 'session'] as const) for (const x of await c.base.liste(t, { utilisateur_id: u.id })) await c.base.supprimer(t, x.id);
   const p = u.organisation_id ? await c.base.liste('permis', { organisation_id: u.organisation_id }) : [];
   for (const x of p) if (x.fichier_id) await c.base.modifier('permis', x.id, { fichier_id: null });
-  const lots = await c.base.liste('lot', { auteur_id: u.id }); for (const l of lots) if (l.analyse_id) await c.base.modifier('lot', l.id, { analyse_id: null, ...(l.etat === 'ouvert' ? { etat: 'retire' as const } : {}) });
+  const lots = await c.base.liste('lot', { auteur_id: u.id }); for (const l of lots) if (l.analyse_id) await c.base.modifier('lot', l.id, { analyse_id: null });
   for (const f of await c.base.liste('fichier', { proprietaire_id: u.id })) await c.base.supprimer('fichier', f.id);
+  for (const x of await c.base.liste('paiement', { collecte_id: col.map((k) => k.id) })) await c.base.modifier('paiement', x.id, { telephone: '' });
+  for (const x of await c.base.liste('paiement', { commande_id: cde.map((k) => k.id) })) await c.base.modifier('paiement', x.id, { telephone: '' });
+  for (const x of await c.base.liste('reponse')) if (x.id.startsWith(`${u.id}:`)) await c.base.supprimer('reponse', x.id);
+  await c.base.supprimer('code', u.telephone);
   await c.base.modifier('utilisateur', u.id, { telephone: `supprime-${u.id}`, nom: 'Compte supprimé', quartier: '', actif: false });
   await noter(c, null, 'Compte supprimé', u.id);
   return true;
@@ -153,7 +181,7 @@ async function notes(c: Contexte) {
 const catalogue = lecture('public', rien, async (c) => ({ matieres: await c.base.liste('matiere', {}, { tri: 'rang' }), produits: await c.base.liste('produit', {}, { tri: 'rang' }), notes: await notes(c), paiementReel: c.paiementReel }));
 const avisDe = lecture('public', z.object({ produit: zId }), async (c, e) => Promise.all((await c.base.liste('avis', { produit_id: e.produit }, { tri: 'cree_le', inverse: true })).map(async (a) => ({ id: a.id, note: a.note, texte: a.texte, cree_le: a.cree_le, auteur: prenom((await c.base.lire('utilisateur', a.auteur_id))?.nom) }))));
 /** « Mireille Ekambi » devient « Mireille E. » : un avis public ne montre pas le nom entier. */
-const prenom = (n?: string) => { const p = (n || 'Client').split(/\s+/); return p.length > 1 ? `${p[0]} ${p[1][0]}.` : p[0]; };
+const prenom = (n?: string) => { const p = (!n || n === 'Compte supprimé' ? 'Client' : n).split(/\s+/); return p.length > 1 ? `${p[0]} ${p[1][0]}.` : p[0]; };
 
 // ---------- vendre
 const declarerCollecte = action(CLIENTS, z.object({ matiere: zId, estime_g: zGrammes, quartier: zQuartier, repere: txt(5, 200, 'un repère pour vous trouver'), jour: zJour, creneau: zCreneau, photo: zFichier.optional(), operateur: zOp, telephone: zTel }), async (c, e, u) => {
@@ -226,13 +254,14 @@ const accepterCollecte = action(TERRAIN, z.object({ id: zId, minutes: z.number()
 const refuserMatiere = action(TERRAIN, z.object({ id: zId, motif: txt(4, 200, 'la raison'), photo: zFichier.optional() }), async (c, e, u) => {
   const k = await monArret(c, u, e.id); attendre(k.etat, ['en_route'], 'Cette collecte ne peut plus être refusée.');
   await c.base.modifier('collecte', k.id, { etat: 'refusee', motif: e.motif, fini_le: iso(c), ...(e.photo ? { photo_id: await ranger(c, u, e.photo) } : {}) });
+  if (e.photo && k.photo_id) await c.base.supprimer('fichier', k.photo_id);
   await noter(c, u, 'Matière refusée', k.numero, e.motif); await prevenir(c, k.vendeur_id, 'Matière refusée', e.motif, `/collecte/${k.id}`, k.matiere_id); return true;
 });
 const peser = action(TERRAIN, z.object({ id: zId, poids_g: zGrammes, balance: zId, seche: z.literal(true, { error: 'La matière doit être sèche.' }), sansPvc: z.literal(true, { error: 'Le PVC est refusé.' }), sansDanger: z.literal(true, { error: 'Aucun produit dangereux ne peut être collecté.' }), photo: zFichier.optional() }), async (c, e, u) => {
   const k = await monArret(c, u, e.id); attendre(k.etat, ['en_route'], 'Cette collecte n\'attend pas de pesée.');
   const b = trouver(await c.base.lire('balance', e.balance), 'Balance');
   if (b.valable < aujourdhui(c)) throw new Refus('etat', `La vérification de la balance ${b.numero} a expiré. Prenez-en une autre.`);
-  if (e.poids_g > b.portee_kg * 1000) throw new Refus('invalide', `La balance ${b.numero} mesure ${b.portee_kg} kg au plus. Pesez en plusieurs fois.`);
+  if (e.poids_g > b.portee_kg * 1000 && !e.photo) throw new Refus('invalide', `La balance ${b.numero} mesure ${b.portee_kg} kg au plus. Pesez en plusieurs fois, entrez le total et ajoutez une photo.`);
   const x = ecart(k.estime_g, e.poids_g); if (x > ECART_PHOTO && !e.photo) throw new Refus('invalide', `Le poids s'écarte de ${x} % de l'estimation : ajoutez une photo de la balance.`);
   const montant = montantMatiere(e.poids_g, k.prix); if (montant < 1) throw new Refus('invalide', 'Ce poids est trop faible pour être payé.');
   await c.base.ajouter('pesee', { id: c.id(), collecte_id: k.id, poids_g: e.poids_g, balance_id: b.id, agent_id: u.id, photo_id: await ranger(c, u, e.photo), reponse: null, cree_le: iso(c) });
@@ -362,6 +391,12 @@ const livrer = action(TERRAIN, id, async (c, e, u) => {
   await c.base.modifier('commande', k.id, { etat: 'a_payer', livre_le: iso(c) }); await noter(c, u, 'Remise au client', k.numero); await prevenir(c, k.client_id, 'Vérifiez votre livraison', `Puis payez ${F(k.total)}`, `/reception/${k.id}`, 'balance'); return true;
 });
 
+/** Client absent, refus ou colis abîmé : tout revient au dépôt et rien n'est dû. */
+const rapporter = action(TERRAIN, z.object({ id: zId, motif: txt(4, 200, 'la raison') }), async (c, e, u) => {
+  const k = trouver(await c.base.lire('commande', e.id), 'Commande'); if (k.equipe_id !== u.id) throw new Refus('interdit', 'Cette livraison est confiée à une autre équipe.'); attendre(k.etat, ['en_route', 'a_payer'], 'Cette commande ne peut plus revenir au dépôt.');
+  await annuler(c, k, e.motif); await noter(c, u, 'Livraison rapportée', k.numero, e.motif); await prevenir(c, k.client_id, `Commande ${k.numero} annulée`, e.motif, `/commande/${k.id}`, 'bac120'); await prevenirRole(c, 'admin', `Livraison rapportée, ${k.numero}`, e.motif, '/admin/activite', 'bac120'); return true;
+});
+
 // ---------- déchets pétroliers
 const PETROLE: Role[] = ['petrole'];
 const envoyerPermis = action(PETROLE, z.object({ numero: txt(4, 40, 'le numéro du permis'), fin: zJour, fichier: zFichier }), async (c, e, u) => {
@@ -400,7 +435,7 @@ const publierLot = action(PETROLE, z.object({ nature: z.enum(['boues', 'huiles',
   const l = await c.base.ajouter('lot', { id: c.id(), numero: await numero(c, 'lot', 'L-', 0), producteur_id: monOrganisation(u), auteur_id: u.id, nature: e.nature, quantite: e.quantite, unite: n.unite, contenant: e.contenant, quartier: e.quartier, lieu: e.lieu, analyse_id: await ranger(c, u, e.analyse), etat: 'ouvert', offre_id: null, manifeste: null, remis_le: null, charge_le: null, recu_le: null, accepte_le: null, cree_le: iso(c) });
   await noter(c, u, 'Lot publié', l.numero, `${e.quantite} ${n.unite}, ${n.nom}`); return l;
 });
-const retirerLot = action(PETROLE, id, async (c, e, u) => { const l = trouver(await c.base.lire('lot', e.id), 'Lot'); if (l.producteur_id !== u.organisation_id) throw new Refus('introuvable', 'Lot introuvable.'); attendre(l.etat, ['ouvert'], 'Ce lot a déjà un repreneur.'); await c.base.modifier('lot', l.id, { etat: 'retire' }); await noter(c, u, 'Lot retiré', l.numero); return true; });
+const retirerLot = action(PETROLE, id, async (c, e, u) => { const l = trouver(await c.base.lire('lot', e.id), 'Lot'); if (l.producteur_id !== u.organisation_id) throw new Refus('introuvable', 'Lot introuvable.'); attendre(l.etat, ['ouvert'], 'Ce lot a déjà un repreneur.'); await c.base.modifier('lot', l.id, { etat: 'retire' }); await refuserOffres(c, l, null); await noter(c, u, 'Lot retiré', l.numero); return true; });
 const offrir = action(PETROLE, z.object({ lot: zId, sens: z.enum(['achat', 'enlevement']), montant: z.number({ error: 'Indiquez un montant.' }).int().min(1, 'Indiquez un montant.').max(1_000_000_000), jour: zJour }), async (c, e, u) => {
   await exigerPermis(c, u); const o = monOrganisation(u); const l = trouver(await c.base.lire('lot', e.lot), 'Lot'); attendre(l.etat, ['ouvert'], 'Ce lot n\'accepte plus d\'offre.');
   if (l.producteur_id === o) throw new Refus('interdit', 'Vous ne pouvez pas faire d\'offre sur votre propre lot.'); if (e.jour < aujourdhui(c)) throw new Refus('invalide', 'Choisissez une date à venir.');
@@ -412,9 +447,9 @@ const repondreOffre = action(PETROLE, z.object({ id: zId, accord: z.boolean() })
   const o = trouver(await c.base.lire('offre', e.id), 'Offre'); const l = trouver(await c.base.lire('lot', o.lot_id), 'Lot'); if (l.producteur_id !== u.organisation_id) throw new Refus('introuvable', 'Offre introuvable.');
   attendre(l.etat, ['ouvert'], 'Ce lot a déjà un repreneur.'); attendre(o.etat, ['envoyee'], 'Cette offre a déjà une réponse.');
   if (e.accord) {
-    const p = (await c.base.liste('permis', { organisation_id: o.repreneur_id }, { tri: 'cree_le', inverse: true, limite: 1 }))[0]; if (p?.etat !== 'valide' || p.fin < aujourdhui(c)) throw new Refus('etat', 'Le permis de ce repreneur n\'est plus valable.');
+    if (!(await c.base.liste('permis', { organisation_id: o.repreneur_id, etat: 'valide' })).some((p) => p.fin >= aujourdhui(c))) throw new Refus('etat', 'Le permis de ce repreneur n\'est plus valable.');
     await c.base.modifier('lot', l.id, { etat: 'accepte', offre_id: o.id, accepte_le: iso(c) });
-    for (const x of await c.base.liste('offre', { lot_id: l.id, etat: 'envoyee' })) if (x.id !== o.id) { await c.base.modifier('offre', x.id, { etat: 'refusee' }); await prevenir(c, x.auteur_id, 'Offre non retenue', l.numero, `/lots`, NATURES[l.nature].image); }
+    await refuserOffres(c, l, o.id);
   }
   await c.base.modifier('offre', o.id, { etat: e.accord ? 'acceptee' : 'refusee' }); await noter(c, u, e.accord ? 'Offre acceptée' : 'Offre refusée', l.numero, F(o.montant));
   await prevenir(c, o.auteur_id, e.accord ? 'Offre acceptée' : 'Offre non retenue', l.numero, e.accord ? `/manifeste/${l.id}` : '/lots', NATURES[l.nature].image); return true;
@@ -454,7 +489,7 @@ const verifierPermis = action(ADMIN, z.object({ id: zId, accord: z.boolean(), nu
 });
 const fixerPrix = action(ADMIN, z.object({ prix: z.array(z.object({ id: zId, achat: z.number().int().min(0).max(100_000), vente: z.number().int().min(1).max(100_000) })).max(50) }), async (c, e, u) => {
   for (const p of e.prix) {
-    const m = trouver(await c.base.lire('matiere', p.id), 'Matière'); if (m.achat === p.achat && m.vente === p.vente) continue; if (p.vente <= p.achat) throw new Refus('invalide', `${m.nom} : le prix de vente doit dépasser le prix d'achat.`);
+    const m = trouver(await c.base.lire('matiere', p.id), 'Matière'); if (m.achat === p.achat && m.vente === p.vente) continue; if (m.collectable && p.achat < 1) throw new Refus('invalide', `${m.nom} : indiquez le prix d'achat.`); if (p.vente <= p.achat) throw new Refus('invalide', `${m.nom} : le prix de vente doit dépasser le prix d'achat.`);
     await c.base.modifier('matiere', m.id, { achat: p.achat, vente: p.vente }); await noter(c, u, 'Prix modifié', m.nom, `achat ${m.achat} puis ${p.achat}, vente ${m.vente} puis ${p.vente}`);
     if (p.achat !== m.achat && m.collectable) for (const x of await c.base.liste('utilisateur', { messages_prix: true, actif: true })) await prevenir(c, x.id, `${m.nom} : ${p.achat > m.achat ? 'le prix monte' : 'le prix baisse'}`, `${F(p.achat)} le kilo`, '/vendre', m.image);
   }
@@ -470,7 +505,12 @@ const ajouterMembre = action(ADMIN, z.object({ nom: txt(2, 60, 'un nom'), teleph
   if ((await c.base.liste('utilisateur', { telephone: e.telephone })).length) throw new Refus('invalide', 'Ce numéro a déjà un compte.');
   await c.base.ajouter('utilisateur', { id: c.id(), telephone: e.telephone, nom: e.nom, role: e.role, organisation_id: null, quartier: 'Akwa', consentement_le: iso(c), partage_photos: false, messages_prix: false, actif: true, cree_le: iso(c) }); await noter(c, u, 'Membre ajouté', e.nom, e.role); return true;
 });
-const activerMembre = action(ADMIN, z.object({ id: zId, actif: z.boolean() }), async (c, e, u) => { if (e.id === u.id) throw new Refus('interdit', 'Vous ne pouvez pas fermer votre propre compte.'); const m = trouver(await c.base.lire('utilisateur', e.id), 'Membre'); if (!['admin', 'equipe'].includes(m.role)) throw new Refus('interdit', 'Ce compte n\'est pas un membre de l\'équipe.'); await c.base.modifier('utilisateur', m.id, { actif: e.actif }); if (!e.actif) for (const s of await c.base.liste('session', { utilisateur_id: m.id })) await c.base.supprimer('session', s.id); await noter(c, u, e.actif ? 'Accès ouvert' : 'Accès fermé', m.nom); return true; });
+const activerMembre = action(ADMIN, z.object({ id: zId, actif: z.boolean() }), async (c, e, u) => { if (e.id === u.id) throw new Refus('interdit', 'Vous ne pouvez pas fermer votre propre compte.'); const m = trouver(await c.base.lire('utilisateur', e.id), 'Membre'); if (!['admin', 'equipe'].includes(m.role)) throw new Refus('interdit', 'Ce compte n\'est pas un membre de l\'équipe.'); await c.base.modifier('utilisateur', m.id, { actif: e.actif }); if (!e.actif) await liberer(c, m.id); if (!e.actif) for (const s of await c.base.liste('session', { utilisateur_id: m.id })) await c.base.supprimer('session', s.id); await noter(c, u, e.actif ? 'Accès ouvert' : 'Accès fermé', m.nom); return true; });
+/** Ce que ce membre avait commencé redevient disponible pour les autres : aucun client ne reste sans équipe. */
+async function liberer(c: Contexte, equipe_id: string) {
+  for (const k of await c.base.liste('collecte', { equipe_id, etat: ['en_route', 'a_confirmer'] })) await c.base.modifier('collecte', k.id, { etat: 'demandee', equipe_id: null, arrivee: null, parti_le: null, pese_g: null, montant: null });
+  for (const k of await c.base.liste('commande', { equipe_id, etat: 'en_route' })) await c.base.modifier('commande', k.id, { etat: 'recue', equipe_id: null, arrivee: null, parti_le: null });
+}
 const activite = lecture(ADMIN, rien, async (c) => {
   const j = aujourdhui(c); const payees = (await c.base.liste('collecte', { etat: 'payee' })).map((k) => ({ ...k, le: jourDe(new Date(k.fini_le!)) })); const soldees = (await c.base.liste('commande', { etat: 'payee' })).filter((k) => jourDe(new Date(k.paye_le!)) === j);
   const jours: { jour: string; g: number }[] = []; for (let i = 7; i >= 0 && jours.length < 7; i--) { const d = ajouterJours(j, -i); if (jourSemaine(d) !== 7 || d === j) jours.push({ jour: d, g: payees.filter((k) => k.le === d).reduce((s, k) => s + k.pese_g!, 0) }); }
@@ -508,13 +548,17 @@ export async function paiementRecu(c: Contexte, r: { cle: string; etat: 'confirm
 export async function nettoyer(c: Contexte) {
   const avant = new Date(c.maintenant().getTime() - 90 * 86400_000).toISOString();
   for (const k of await c.base.liste('collecte')) if (k.photo_id && k.fini_le && k.fini_le < avant) { await c.base.modifier('collecte', k.id, { photo_id: null }); await c.base.supprimer('fichier', k.photo_id); }
+  for (const p of await c.base.liste('pesee')) if (p.photo_id && p.cree_le < avant) { await c.base.modifier('pesee', p.id, { photo_id: null }); await c.base.supprimer('fichier', p.photo_id); }
+  const semaine = new Date(c.maintenant().getTime() - 7 * 86400_000).toISOString(); for (const x of await c.base.liste('reponse')) if (x.cree_le < semaine) await c.base.supprimer('reponse', x.id);
+  for (const x of await c.base.liste('code')) if (x.expire_le < iso(c)) await c.base.supprimer('code', x.id);
+  for (const x of await c.base.liste('compteur')) if (x.id.startsWith('code:') && !x.id.startsWith(`code:${aujourdhui(c)}`)) await c.base.supprimer('compteur', x.id);
   for (const s of await c.base.liste('session')) if (s.expire_le < iso(c)) await c.base.supprimer('session', s.id);
 }
 
 export const REGLES = {
   demanderCode, verifierCode, quitter, completerProfil, moi, reglerCompte, ajouterAdresse, retirerAdresse, basculerFavori, mesDonnees, supprimerCompte, catalogue, avisDe,
   declarerCollecte, annulerCollecte, mesCollectes, collecte, repondrePesee, tournee, accepterCollecte, refuserMatiere, peser, balances,
-  commander, annulerCommande, mesCommandes, commande, payerCommande, signalerProbleme, donnerAvis, mesAbonnements, reglerAbonnement, livraisons, partirLivrer, livrer,
+  commander, annulerCommande, mesCommandes, commande, payerCommande, signalerProbleme, donnerAvis, mesAbonnements, reglerAbonnement, livraisons, partirLivrer, livrer, rapporter,
   envoyerPermis, lots, mesLots, lot, publierLot, retirerLot, offrir, repondreOffre, saisirManifeste, signer,
   permisListe, verifierPermis, fixerPrix, ajusterStock, enregistrerBalance, membres, ajouterMembre, activerMembre, activite, registre, journal, notifications, toutLire, fichier,
 };

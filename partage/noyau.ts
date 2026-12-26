@@ -84,11 +84,12 @@ export async function bougerStock(c: Contexte, matiere_id: string, quantite_g: n
 
 /** Demande un paiement une seule fois : la même clé rend toujours le même paiement. */
 export async function payerUneFois(c: Contexte, d: DemandePaiement & { collecte_id?: string; commande_id?: string }) {
-  const deja = (await c.base.liste('paiement', { cle: d.cle }))[0];
-  if (deja && deja.etat !== 'echec') return deja.etat;
-  const r = await c.payer({ cle: d.cle, sens: d.sens, montant: d.montant, operateur: d.operateur, telephone: d.telephone });
-  if (deja) await c.base.modifier('paiement', deja.id, { etat: r.etat, reference: r.reference, operateur: d.operateur, telephone: d.telephone });
-  else await c.base.ajouter('paiement', { id: c.id(), cle: d.cle, sens: d.sens, montant: d.montant, operateur: d.operateur, telephone: d.telephone, etat: r.etat, reference: r.reference, collecte_id: d.collecte_id ?? null, commande_id: d.commande_id ?? null, cree_le: iso(c) });
+  const avant = await c.base.liste('paiement', d.collecte_id ? { collecte_id: d.collecte_id } : { commande_id: d.commande_id });
+  const deja = avant.find((p) => p.etat !== 'echec'); if (deja) return deja.etat;
+  // après un refus, nouvelle tentative, nouvelle clé : le prestataire répondrait sinon par l'ancien refus
+  const cle = avant.length ? `${d.cle}-${avant.length + 1}` : d.cle;
+  const r = await c.payer({ cle, sens: d.sens, montant: d.montant, operateur: d.operateur, telephone: d.telephone });
+  await c.base.ajouter('paiement', { id: c.id(), cle, sens: d.sens, montant: d.montant, operateur: d.operateur, telephone: d.telephone, etat: r.etat, reference: r.reference, collecte_id: d.collecte_id ?? null, commande_id: d.commande_id ?? null, cree_le: iso(c) });
   return r.etat;
 }
 
