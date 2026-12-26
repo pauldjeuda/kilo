@@ -36,6 +36,8 @@ with sync_playwright() as pw:
 
     g.goto(U); g.wait_for_selector('.kilo'); vue('Decouvrir1'); b('Continuer'); vue('Decouvrir2'); b('Continuer'); vue('Decouvrir3'); b('Continuer'); vue('Connexion'); lien('En savoir plus'); vue('Confidentialite'); b('Retour'); g.wait_for_timeout(500)
     compte('691234567', 'Awa Ngono'); titre('Prêt à livrer'); vue('Accueil')
+    # l'application rouverte : le menu doit répondre tout de suite
+    aller('/'); titre('Prêt à livrer'); lien('Compte'); titre('Awa Ngono'); lien('Accueil'); titre('Prêt à livrer'); lien('Panier'); titre('Rien ici'); lien('Accueil'); titre('Prêt à livrer')
     # vendre
     lien('Vendre'); vue('Vendre'); P().get_by_role('button', name=re.compile("Sachets d'eau")).click(); g.wait_for_timeout(500); vue('VendreQuantite'); b('Continuer'); titre('Où et quand'); b('Vérifier'); titre('repère'); champ('Un repère', 'Après la pharmacie, portail vert'); vue('VendreLieu'); b('Vérifier'); titre('Tout est bon'); vue('VendreRecap'); b("Faire venir l'équipe"); titre('Passage prévu'); vue('Collecte')
     changer('Équipe de Bépanda'); vue('Tournee')
