@@ -1,3 +1,4 @@
+import { inscription } from './connexion';
 import { creerEtat } from './crochets';
 import type { Entree } from '../../partage/regles';
 import type { Frequence, Operateur } from '../../partage/modele';
@@ -14,5 +15,4 @@ export const recherches = creerEtat<{ liste: string[] }>({ liste: [] }, 'recherc
 export const accueil = creerEtat<{ vu: boolean }>({ vu: false }, 'decouverte');
 export const vente = creerEtat<{ matiere: string; kg: number; photo?: Entree<'declarerCollecte'>['photo']; quartier: string; repere: string; jour: string; creneau: string }>({ matiere: '', kg: 5, quartier: '', repere: '', jour: '', creneau: '' });
 export const achat = creerEtat<{ adresse: string; frequence: Frequence; jour: string; creneau: string }>({ adresse: '', frequence: 'une_fois', jour: '', creneau: '' });
-export const connexion = creerEtat<{ telephone: string; code: string | null; envoye: number }>({ telephone: '', code: null, envoye: 0 });
-export const charger = () => Promise.all([panier, paiement, recherches, accueil].map((e) => e.charger()));
+export const charger = () => Promise.all([panier, paiement, recherches, accueil, inscription].map((e) => e.charger()));

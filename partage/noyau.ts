@@ -11,6 +11,8 @@ export class Refus extends Error {
 }
 
 export type DemandePaiement = { cle: string; sens: 'versement' | 'encaissement'; montant: number; operateur: Operateur; telephone: string };
+/** Une personne telle que Firebase l'a reconnue. `age_s` : secondes depuis sa dernière connexion complète. */
+export type Identite = { id: string; email: string; verifie: boolean; nom: string; age_s: number };
 /** Ce que les règles reçoivent du monde extérieur. */
 export type Contexte = {
   base: Base;
@@ -18,11 +20,10 @@ export type Contexte = {
   id: () => string;
   /** Prestataire de paiement : lui seul déplace l'argent. */
   payer: (d: DemandePaiement) => Promise<{ etat: EtatPaiement; reference: string | null }>;
-  sms: (telephone: string, texte: string) => Promise<void>;
-  /** Code à 4 chiffres. Remplacé dans les tests. */
-  code: () => string;
-  /** Vrai sur le serveur en service : le code ne revient jamais dans la réponse. */
-  codeSecret: boolean;
+  /** Contrôle la preuve remise par Firebase après une connexion. Lance un `Refus` si elle est fausse ou périmée. */
+  verifier: (preuve: string) => Promise<Identite>;
+  /** Vrai pour l'adresse du premier administrateur. */
+  estAdmin: (email: string) => boolean;
   /** Vrai seulement si un prestataire bouge du vrai argent. Affiché à l'écran sinon. */
   paiementReel: boolean;
 };
@@ -104,7 +105,8 @@ export async function executer<Z extends z.ZodType, S>(c: Contexte, u: Acteur, c
   if (!cmd.ecrit) return cmd.faire(c, e.data, u as Utilisateur);
   return c.base.transaction(async (base) => {
     const t = { ...c, base };
-    const id = cle && u ? `${u.id}:${cle}` : null;
+    // une réponse publique peut contenir un jeton : elle n'est jamais gardée
+    const id = cle && u && cmd.roles !== 'public' ? `${u.id}:${cle}` : null;
     if (id) { const deja = await base.lire('reponse', id); if (deja) return deja.donnees as S; }
     const s = await cmd.faire(t, e.data, u as Utilisateur);
     if (id) await base.ajouter('reponse', { id, donnees: (s ?? null) as unknown, cree_le: iso(c) });

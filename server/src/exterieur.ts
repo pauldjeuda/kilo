@@ -3,9 +3,6 @@ import type { Base } from '../../partage/base';
 import type { Reglages } from './reglages';
 
 const envoyer = async (url: string, jeton: string, corps: unknown) => { const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jeton}` }, body: JSON.stringify(corps), signal: AbortSignal.timeout(15_000) }); if (!r.ok) throw new Error(`réponse ${r.status}`); return (await r.json().catch(() => ({}))) as { reference?: string }; };
-export type Sms = { a: string; texte: string };
-/** En essai, rien n'est envoyé : le code revient à l'application, qui l'affiche. Le contenu d'un SMS n'est jamais écrit dans les journaux. */
-export async function envoyerSms(r: Reglages, l: Sms[]) { if (r.sms) for (const s of l) await envoyer(r.sms.url, r.sms.jeton, { to: s.a, message: s.texte }).catch((e: Error) => console.error('SMS non envoyé :', e.message)); }
 /** Envoie au prestataire les paiements notés mais pas encore demandés. La clé évite de payer deux fois si l'envoi est répété. */
 export async function demanderPaiements(r: Reglages, b: Base) {
   if (!r.paiement) return;

@@ -1,0 +1,16 @@
+# La version publiée, avec le vrai Firebase : une adresse inconnue doit être refusée par Google, pas par une panne. Aucun compte n'est créé.
+appId: cm.kilo.app
+---
+- launchApp: { clearState: false }
+- extendedWaitUntil: { visible: "Passer|Connectez-vous", timeout: 90000 }
+- runFlow: { when: { visible: "Passer" }, commands: [ { tapOn: "Passer" } ] }
+- extendedWaitUntil: { visible: "Connectez-vous", timeout: 20000 }
+- tapOn: "Adresse e-mail"
+- inputText: "personne@example.com"
+- hideKeyboard
+- tapOn: "Mot de passe"
+- inputText: "papaye-verte-9"
+- hideKeyboard
+- tapOn: "Se connecter"
+- extendedWaitUntil: { visible: ".*ou mot de passe incorrect.*", timeout: 45000 }
+- takeScreenshot: captures/10-firebase

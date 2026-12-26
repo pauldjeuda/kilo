@@ -1,0 +1,30 @@
+# La version 1.0.5, connexion par numéro : on y ouvre un compte avant d'installer la nouvelle version par-dessus.
+appId: cm.kilo.app
+---
+- launchApp: { clearState: true }
+- extendedWaitUntil: { visible: "Passer", timeout: 90000 }
+- takeScreenshot: captures/ancienne-1-ouverture
+- tapOn: "Passer"
+- extendedWaitUntil: { visible: "Entrez votre numéro", timeout: 20000 }
+- tapOn: "6 55 01 23 45|Téléphone.*"
+- inputText: "691234567"
+- hideKeyboard
+- tapOn: { text: "J.accepte que mon numéro.*", point: "4%,50%" }
+- tapOn: "Recevoir le code"
+- extendedWaitUntil: { visible: "Votre code : .*", timeout: 20000 }
+- copyTextFrom: "Votre code : .*"
+- takeScreenshot: captures/ancienne-2-code
+- tapOn: "Code à 4 chiffres"
+- inputText: "${maestro.copiedText.replace(/[^0-9]/g, '').slice(-4)}"
+- extendedWaitUntil: { visible: "Vous venez pour quoi.*", timeout: 20000 }
+- tapOn: "Continuer"
+- extendedWaitUntil: { visible: "Vos informations", timeout: 20000 }
+- tapOn: "Prénom et nom|Votre nom.*"
+- inputText: "Awa Ngono"
+- hideKeyboard
+- tapOn: "Choisir|Votre quartier.*"
+- tapOn: "Akwa"
+- tapOn: "J.ai 18 ans ou plus"
+- takeScreenshot: captures/ancienne-3-informations
+- tapOn: "Commencer"
+- extendedWaitUntil: { visible: "Prêt à livrer", timeout: 20000 }

@@ -49,7 +49,7 @@ const Infos = () => { const { quoi } = useParams(); return <D.Informations quoi=
 function Depart() { const moi = useMoi(); const q = useLire(connecte() ? 'moi' : null); if (!connecte()) return <Partir vers={accueil.lire().vu ? '/connexion' : '/decouvrir'} />; return moi ? <Partir vers={moi.utilisateur.nom ? accueilDe(moi.utilisateur.role) : '/profil'} /> : <Page titre=""><Attente q={q}>{() => null}</Attente></Page>; }
 
 type R = [string, ReactElement];
-const LIBRES: R[] = [['/decouvrir', <D.Decouvrir />], ['/connexion', <D.Connexion />], ['/code', <D.Code />], ['/profil', <D.Profil />], ['/informations/:quoi', <Infos />], ['/confidentialite', <M.Confidentialite />]];
+const LIBRES: R[] = [['/decouvrir', <D.Decouvrir />], ['/connexion', <D.Connexion />], ['/inscription', <D.Inscription />], ['/confirmer-email', <D.ConfirmerEmail />], ['/accord', <D.AccordPage />], ['/mot-de-passe', <D.MotDePasseOublie />], ['/profil', <D.Profil />], ['/informations/:quoi', <Infos />], ['/confidentialite', <M.Confidentialite />]];
 const GARDES: [Role[], R[]][] = [
   [CLIENTS, [
     ['/accueil', <B.Accueil />], ['/recherche', <B.Recherche />], ['/explorer', <B.Explorer />], ['/explorer/:famille', <Famille />], ['/article/:id', <Un C={B.FicheArticle} />], ['/avis/:id', <Un C={B.AvisPage} />], ['/favoris', <B.Favoris />], ['/panier', <B.Panier />],
@@ -58,8 +58,8 @@ const GARDES: [Role[], R[]][] = [
   ]],
   [TERRAIN, [['/tournee', <E.Tournee />], ['/arret/:id', <Un C={E.ArretPage} />], ['/pesees', <E.Pesees />], ['/peser/:id', <Un C={E.Peser} />], ['/livraisons', <E.Livraisons />]]],
   [['petrole'], [['/permis', <P.PermisPage />], ['/lots', <P.Lots />], ['/lot/:id', <Un C={P.LotPage} />], ['/ceder', <P.Ceder />], ['/manifestes', <P.Manifestes />], ['/manifeste/:id', <Un C={P.Manifeste} />]]],
-  [['admin'], [['/admin/activite', <A.Activite />], ['/admin/permis', <A.AdminPermis />], ['/admin/permis/:id', <Un C={A.AdminPermisUn} />], ['/admin/prix', <A.AdminPrix />], ['/admin/stock', <A.Stock />], ['/admin/membres', <A.Membres />], ['/admin/registre', <A.Registre />], ['/admin/journal', <A.Journal />]]],
-  [TOUS, [['/compte', <M.Compte />], ['/comptes', <M.Comptes />], ['/notifications', <M.Notifications />], ['/donnees', <M.Donnees />], ['/aide', <M.Aide />]]],
+  [['admin'], [['/admin/activite', <A.Activite />], ['/admin/permis', <A.AdminPermis />], ['/admin/permis/:id', <Un C={A.AdminPermisUn} />], ['/admin/prix', <A.AdminPrix />], ['/admin/stock', <A.Stock />], ['/admin/membres', <A.Membres />], ['/admin/clients', <A.Clients />], ['/admin/registre', <A.Registre />], ['/admin/journal', <A.Journal />]]],
+  [TOUS, [['/compte', <M.Compte />], ['/comptes', <M.Comptes />], ['/securite', <M.Securite />], ['/notifications', <M.Notifications />], ['/donnees', <M.Donnees />], ['/aide', <M.Aide />]]],
 ];
 /** IonRouterOutlet n'accepte que des <Route>, jamais `false` ni `null` : une seule liste, sans condition. */
 const ROUTES = [<Route key="/" path="/" element={<Depart />} />, ...LIBRES.map(([p, e]) => <Route key={p} path={p} element={e} />), ...GARDES.flatMap(([roles, l]) => l.map(([p, e]) => <Route key={p} path={p} element={<Garde roles={roles}>{e}</Garde>} />)), <Route key="*" path="*" element={<Partir vers="/" />} />];

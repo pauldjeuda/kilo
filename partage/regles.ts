@@ -56,43 +56,39 @@ async function exigerPermis(c: Contexte, u: Utilisateur) { if (!(await monPermis
 const monOrganisation = (u: Utilisateur) => { if (!u.organisation_id) throw new Refus('interdit', 'Ajoutez votre entreprise pour continuer.'); return u.organisation_id; };
 
 // ---------- connexion
-const DUREE_CODE = 10 * 60_000, ESSAIS = 5, RENVOI = 60_000, DUREE_SESSION = 90 * 86400_000, CODES_JOUR = 20;
-const secretCode = (tel: string, code: string) => empreinte(`${tel}:${code}`);
-
-const demanderCode = action('public', z.object({ telephone: zTel, consentement: z.literal(true, { error: 'Votre accord est nécessaire pour créer un compte.' }) }), async (c, e) => {
-  const t = c.maintenant().getTime(); const deja = await c.base.lire('code', e.telephone);
-  const reste = deja ? Math.ceil((Date.parse(deja.envoye_le) + RENVOI - t) / 1000) : 0;
-  if (reste > 0) throw new Refus('etat', `Attendez ${reste} secondes avant de demander un nouveau code.`);
-  // sans cette limite, un robot patient finirait par deviner un code à 4 chiffres
-  const cj = `code:${aujourdhui(c)}:${empreinte(e.telephone).slice(0, 24)}`; const n = (await c.base.lire('compteur', cj))?.valeur ?? 0;
-  if (n >= CODES_JOUR) throw new Refus('etat', 'Trop de codes demandés aujourd\'hui pour ce numéro. Réessayez demain.');
-  if (n) await c.base.modifier('compteur', cj, { valeur: n + 1 }); else await c.base.ajouter('compteur', { id: cj, valeur: 1 });
-  const code = c.code();
-  const l = { empreinte: secretCode(e.telephone, code), essais: 0, envoye_le: iso(c), expire_le: new Date(t + DUREE_CODE).toISOString() };
-  if (deja) await c.base.modifier('code', e.telephone, l); else await c.base.ajouter('code', { id: e.telephone, ...l });
-  await c.sms(e.telephone, `Votre code Kilo : ${code}. Il est valable 10 minutes. Ne le donnez à personne.`);
-  return { telephone: e.telephone, code: c.codeSecret ? null : code };
-});
-
-/** Un mauvais code doit être compté : il ne peut donc pas annuler la transaction. On renvoie le refus au lieu de le lancer. */
-const verifierCode = action('public', z.object({ telephone: zTel, code: z.string().regex(/^\d{4}$/, 'Le code a 4 chiffres.') }), async (c, e) => {
-  const x = await c.base.lire('code', e.telephone);
-  if (!x || Date.parse(x.expire_le) < c.maintenant().getTime()) return { refus: 'Ce code n\'est plus valable. Demandez-en un nouveau.' };
-  if (x.essais >= ESSAIS) return { refus: 'Trop d\'essais. Demandez un nouveau code.' };
-  if (x.empreinte !== secretCode(e.telephone, e.code)) {
-    await c.base.modifier('code', x.id, { essais: x.essais + 1 });
-    const r = ESSAIS - x.essais - 1; return { refus: r ? `Ce code n'est pas le bon. Il vous reste ${r} essai${r > 1 ? 's' : ''}.` : 'Trop d\'essais. Demandez un nouveau code.' };
+const DUREE_SESSION = 90 * 86400_000;
+const FERME = 'Ce compte est fermé. Contactez l\'équipe Kilo.';
+/**
+ * Ouvre Kilo après une connexion par e-mail ou Google. Firebase a vérifié la personne ; ici on retrouve ou on crée son compte.
+ * `ancien` : jeton d'un compte des versions 1.0 (numéro de téléphone), relié à cet e-mail sans rien perdre.
+ */
+const ouvrir = action('public', z.object({ preuve: z.string().min(10).max(6000), accord: z.boolean().optional(), ancien: z.string().max(200).optional() }), async (c, e) => {
+  const i = await c.verifier(e.preuve); const email = i.email.trim().toLowerCase();
+  if (!email || !i.verifie) throw new Refus('etat', 'Confirmez d\'abord votre adresse e-mail.');
+  let relie = false; let u = (await c.base.liste('utilisateur', { identite: i.id }))[0];
+  if (u && u.email !== email) {
+    // l'adresse vient d'être changée et confirmée chez Firebase
+    if ((await c.base.liste('utilisateur', { email })).some((x) => x.id !== u.id)) throw new Refus('etat', 'Cette adresse appartient déjà à un autre compte.');
+    await c.base.modifier('utilisateur', u.id, { email }); await noter(c, u, 'Adresse e-mail changée', '');
   }
-  await c.base.supprimer('code', x.id);
-  let u = (await c.base.liste('utilisateur', { telephone: e.telephone }))[0]; let nouveau = false;
-  if (u && !u.actif) return { refus: 'Ce compte est fermé. Écrivez-nous pour le rouvrir.' };
   if (!u) {
-    nouveau = true;
-    u = await c.base.ajouter('utilisateur', { id: c.id(), telephone: e.telephone, nom: '', role: 'client', organisation_id: null, quartier: '', consentement_le: iso(c), partage_photos: true, messages_prix: false, actif: true, cree_le: iso(c) });
+    // compte préparé par l'administration, ou recréé chez Firebase avec la même adresse confirmée
+    u = (await c.base.liste('utilisateur', { email }))[0];
+    // le premier administrateur garde son rôle, même si le téléphone servait à un client
+    if (!u && !c.estAdmin(email) && e.ancien) { const a = await personne(c, e.ancien); if (a && !a.identite) { u = a; relie = true; } }
+    if (!u && c.estAdmin(email)) u = (await c.base.liste('utilisateur', { role: 'admin', identite: null, email: null }))[0];
+    if (u) { await c.base.modifier('utilisateur', u.id, { identite: i.id, email }); await noter(c, u, 'Compte relié à une adresse e-mail', ''); }
+  }
+  if (u && !u.actif) throw new Refus('interdit', FERME);
+  if (!u) {
+    if (!e.accord) return { nouveau: true as const };
+    const admin = c.estAdmin(email); const id = c.id();
+    u = await c.base.ajouter('utilisateur', { id, ancien_telephone: id, telephone: '', email, identite: i.id, nom: admin ? i.nom.trim().slice(0, 60) || 'Administration Kilo' : '', role: admin ? 'admin' : 'client', organisation_id: null, quartier: admin ? 'Akwa' : '', consentement_le: iso(c), partage_photos: !admin, messages_prix: false, actif: true, cree_le: iso(c) });
+    await noter(c, u, 'Compte créé', '');
   }
   const jeton = `${c.id()}${c.id()}`.replace(/-/g, '');
   await c.base.ajouter('session', { id: empreinte(jeton), utilisateur_id: u.id, expire_le: new Date(c.maintenant().getTime() + DUREE_SESSION).toISOString(), cree_le: iso(c) });
-  return { jeton, utilisateur: u, nouveau: nouveau || !u.nom };
+  return { nouveau: false as const, ancien: relie, jeton, utilisateur: { ...u, email, identite: i.id } };
 });
 
 /** Retrouve la personne d'après son jeton. Seule l'empreinte du jeton est gardée dans la base. */
@@ -105,8 +101,14 @@ export async function personne(c: Contexte, jeton: string | null | undefined): P
 }
 const quitter = action('tous', z.object({ jeton: z.string() }), async (c, e) => { await c.base.supprimer('session', empreinte(e.jeton)); return true; });
 
+/** Ferme Kilo partout sauf sur ce téléphone. */
+const quitterAilleurs = action('tous', z.object({ jeton: z.string() }), async (c, e, u) => {
+  let n = 0; for (const s of await c.base.liste('session', { utilisateur_id: u.id })) if (s.id !== empreinte(e.jeton)) { await c.base.supprimer('session', s.id); n++; }
+  await noter(c, u, 'Autres appareils déconnectés', '', String(n)); return n;
+});
+
 const completerProfil = action('tous', z.object({
-  nom: txt(2, 60, 'votre nom'), quartier: zQuartier, profil: z.enum(['client', 'entreprise', 'petrole']), majeur: z.literal(true, { error: 'Kilo est réservé aux personnes de 18 ans et plus.' }),
+  nom: txt(2, 60, 'votre nom'), telephone: zTel, quartier: zQuartier, profil: z.enum(['client', 'entreprise', 'petrole']), majeur: z.literal(true, { error: 'Kilo est réservé aux personnes de 18 ans et plus.' }),
   organisation: z.object({ nom: txt(2, 80, 'le nom de l\'entreprise'), rccm: txt(4, 40, 'le numéro RCCM'), niu: txt(4, 40, 'le numéro NIU') }).optional(),
 }), async (c, e, u) => {
   if (u.role === 'admin' || u.role === 'equipe') throw new Refus('interdit', 'Ce compte est géré par l\'administration.');
@@ -119,7 +121,7 @@ const completerProfil = action('tous', z.object({
     if (o.nom !== e.organisation.nom || o.rccm !== e.organisation.rccm || o.niu !== e.organisation.niu) for (const p of await c.base.liste('permis', { organisation_id, etat: 'valide' })) { await c.base.modifier('permis', p.id, { etat: 'en_attente', second_avis: null, verifie_par: null, verifie_le: null }); await noter(c, u, 'Entreprise modifiée, permis à revoir', p.numero, `${o.nom} puis ${e.organisation.nom}`); await prevenirRole(c, 'admin', 'Permis à revoir', `${e.organisation.nom}, ${p.numero}`, `/admin/permis/${p.id}`, 'fut'); }
   }
   if (e.organisation) { if (organisation_id) await c.base.modifier('organisation', organisation_id, e.organisation); else { organisation_id = c.id(); await c.base.ajouter('organisation', { id: organisation_id, ...e.organisation, cree_le: iso(c) }); } }
-  await c.base.modifier('utilisateur', u.id, { nom: e.nom, quartier: e.quartier, role: e.profil, organisation_id });
+  await c.base.modifier('utilisateur', u.id, { nom: e.nom, telephone: e.telephone, quartier: e.quartier, role: e.profil, organisation_id });
   await noter(c, u, 'Compte complété', '', e.profil);
   return trouver(await c.base.lire('utilisateur', u.id), 'Compte');
 });
@@ -128,12 +130,13 @@ const moi = lecture('tous', rien, async (c, _e, u) => {
   const p = u.role === 'petrole' ? await monPermis(c, u) : null;
   return {
     utilisateur: u, organisation: u.organisation_id ? await c.base.lire('organisation', u.organisation_id) : null, permis: p,
+    appareils: (await c.base.liste('session', { utilisateur_id: u.id })).filter((s) => s.expire_le > iso(c)).length,
     nonLues: (await c.base.liste('notification', { utilisateur_id: u.id, lue: false })).length,
     adresses: await c.base.liste('adresse', { utilisateur_id: u.id }, { tri: 'cree_le' }), favoris: (await c.base.liste('favori', { utilisateur_id: u.id })).map((f) => f.produit),
   };
 });
-const reglerCompte = action('tous', z.object({ nom: txt(2, 60, 'votre nom').optional(), quartier: zQuartier.optional(), partage_photos: z.boolean().optional(), messages_prix: z.boolean().optional() }), async (c, e, u) => {
-  await c.base.modifier('utilisateur', u.id, e);
+const reglerCompte = action('tous', z.object({ nom: txt(2, 60, 'votre nom').optional(), telephone: zTel.optional(), quartier: zQuartier.optional(), partage_photos: z.boolean().optional(), messages_prix: z.boolean().optional() }), async (c, e, u) => {
+  await c.base.modifier('utilisateur', u.id, e); if (e.telephone && e.telephone !== u.telephone) await noter(c, u, 'Numéro de téléphone changé', '');
   // retirer son accord pour les photos efface tout de suite celles déjà envoyées
   if (e.partage_photos === false) for (const k of await c.base.liste('collecte', { vendeur_id: u.id })) if (k.photo_id) { await c.base.modifier('collecte', k.id, { photo_id: null }); await c.base.supprimer('fichier', k.photo_id); }
   return true;
@@ -150,7 +153,9 @@ const mesDonnees = lecture('tous', rien, async (c, _e, u) => ({
   commandes: await c.base.liste('commande', { client_id: u.id }), abonnements: await c.base.liste('abonnement', { client_id: u.id }), avis: await c.base.liste('avis', { auteur_id: u.id }), exporte_le: iso(c),
 }));
 /** Les reçus et le registre légal restent, mais plus rien n'y désigne la personne. */
-const supprimerCompte = action([...CLIENTS], rien, async (c, _e, u) => {
+const supprimerCompte = action([...CLIENTS], z.object({ preuve: z.string().max(6000) }), async (c, e, u) => {
+  // un téléphone laissé ouvert ne suffit pas : la personne vient de se reconnecter
+  const i = await c.verifier(e.preuve); if (i.id !== u.identite || i.age_s > 600) throw new Refus('interdit', 'Reconnectez-vous pour supprimer ce compte.');
   const col = await c.base.liste('collecte', { vendeur_id: u.id }); const cde = await c.base.liste('commande', { client_id: u.id });
   if (col.some((k) => ['en_route', 'a_confirmer', 'versement'].includes(k.etat)) || cde.some((k) => ['en_route', 'a_payer', 'paiement'].includes(k.etat))) throw new Refus('etat', 'Terminez d\'abord la collecte ou la livraison en cours.');
   if (u.organisation_id) await quitterPetrole(c, u.organisation_id);
@@ -165,8 +170,7 @@ const supprimerCompte = action([...CLIENTS], rien, async (c, _e, u) => {
   for (const x of await c.base.liste('paiement', { collecte_id: col.map((k) => k.id) })) await c.base.modifier('paiement', x.id, { telephone: '' });
   for (const x of await c.base.liste('paiement', { commande_id: cde.map((k) => k.id) })) await c.base.modifier('paiement', x.id, { telephone: '' });
   for (const x of await c.base.liste('reponse')) if (x.id.startsWith(`${u.id}:`)) await c.base.supprimer('reponse', x.id);
-  await c.base.supprimer('code', u.telephone);
-  await c.base.modifier('utilisateur', u.id, { telephone: `supprime-${u.id}`, nom: 'Compte supprimé', quartier: '', actif: false });
+  await c.base.modifier('utilisateur', u.id, { telephone: '', email: null, identite: null, nom: 'Compte supprimé', quartier: '', actif: false });
   await noter(c, null, 'Compte supprimé', u.id);
   return true;
 });
@@ -501,11 +505,27 @@ const enregistrerBalance = action(ADMIN, z.object({ id: zId.optional(), numero: 
   await noter(c, u, 'Balance enregistrée', e.numero, `valable jusqu'au ${e.valable}`); return true;
 });
 const membres = lecture(ADMIN, rien, async (c) => c.base.liste('utilisateur', { role: ['admin', 'equipe'] }, { tri: 'nom' }));
-const ajouterMembre = action(ADMIN, z.object({ nom: txt(2, 60, 'un nom'), telephone: zTel, role: z.enum(['equipe', 'admin']) }), async (c, e, u) => {
-  if ((await c.base.liste('utilisateur', { telephone: e.telephone })).length) throw new Refus('invalide', 'Ce numéro a déjà un compte.');
-  await c.base.ajouter('utilisateur', { id: c.id(), telephone: e.telephone, nom: e.nom, role: e.role, organisation_id: null, quartier: 'Akwa', consentement_le: iso(c), partage_photos: false, messages_prix: false, actif: true, cree_le: iso(c) }); await noter(c, u, 'Membre ajouté', e.nom, e.role); return true;
+const zEmail = z.string({ error: 'Indiquez une adresse e-mail.' }).trim().toLowerCase().max(200).regex(/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/, 'Cette adresse e-mail n\'est pas complète.');
+const ajouterMembre = action(ADMIN, z.object({ nom: txt(2, 60, 'un nom'), email: zEmail, telephone: zTel, role: z.enum(['equipe', 'admin']) }), async (c, e, u) => {
+  if ((await c.base.liste('utilisateur', { email: e.email })).length) throw new Refus('invalide', 'Cette adresse a déjà un compte.');
+  const id = c.id(); await c.base.ajouter('utilisateur', { id, ancien_telephone: id, telephone: e.telephone, email: e.email, identite: null, nom: e.nom, role: e.role, organisation_id: null, quartier: 'Akwa', consentement_le: iso(c), partage_photos: false, messages_prix: false, actif: true, cree_le: iso(c) }); await noter(c, u, 'Membre ajouté', e.nom, e.role); return true;
 });
 const activerMembre = action(ADMIN, z.object({ id: zId, actif: z.boolean() }), async (c, e, u) => { if (e.id === u.id) throw new Refus('interdit', 'Vous ne pouvez pas fermer votre propre compte.'); const m = trouver(await c.base.lire('utilisateur', e.id), 'Membre'); if (!['admin', 'equipe'].includes(m.role)) throw new Refus('interdit', 'Ce compte n\'est pas un membre de l\'équipe.'); await c.base.modifier('utilisateur', m.id, { actif: e.actif }); if (!e.actif) await liberer(c, m.id); if (!e.actif) for (const s of await c.base.liste('session', { utilisateur_id: m.id })) await c.base.supprimer('session', s.id); await noter(c, u, e.actif ? 'Accès ouvert' : 'Accès fermé', m.nom); return true; });
+const clients = lecture(ADMIN, z.object({ mot: z.string().max(60).optional() }), async (c, e) => {
+  const m = (e.mot ?? '').trim().toLowerCase(); const l = (await c.base.liste('utilisateur', { role: CLIENTS }, { tri: 'cree_le', inverse: true })).filter((u) => u.nom && u.nom !== 'Compte supprimé');
+  return l.filter((u) => !m || [u.nom, u.email ?? '', u.telephone].some((x) => x.toLowerCase().includes(m))).slice(0, 100).map((u) => ({ id: u.id, nom: u.nom, email: u.email, telephone: u.telephone, role: u.role, actif: u.actif, cree_le: u.cree_le }));
+});
+const bloquerClient = action(ADMIN, z.object({ id: zId, actif: z.boolean(), motif: z.string().trim().max(200).optional() }), async (c, e, u) => {
+  const x = trouver(await c.base.lire('utilisateur', e.id), 'Client'); if (!CLIENTS.includes(x.role) || (!x.actif && !x.identite && !x.email && !x.telephone)) throw new Refus('introuvable', 'Client introuvable.');
+  if (!e.actif && (e.motif ?? '').length < 4) throw new Refus('invalide', 'Indiquez la raison.');
+  await c.base.modifier('utilisateur', x.id, { actif: e.actif }); if (!e.actif) {
+    for (const s of await c.base.liste('session', { utilisateur_id: x.id })) await c.base.supprimer('session', s.id);
+    for (const k of await c.base.liste('collecte', { vendeur_id: x.id, etat: 'demandee' })) await c.base.modifier('collecte', k.id, { etat: 'annulee', motif: 'Compte fermé' });
+    for (const k of await c.base.liste('commande', { client_id: x.id, etat: 'recue' })) await annuler(c, k, 'Compte fermé');
+    for (const a of await c.base.liste('abonnement', { client_id: x.id, actif: true })) await c.base.modifier('abonnement', a.id, { actif: false });
+  }
+  await noter(c, u, e.actif ? 'Client rouvert' : 'Client bloqué', `Client ${x.id.slice(0, 6)}`, e.motif ?? ''); return true;
+});
 /** Ce que ce membre avait commencé redevient disponible pour les autres : aucun client ne reste sans équipe. */
 async function liberer(c: Contexte, equipe_id: string) {
   for (const k of await c.base.liste('collecte', { equipe_id, etat: ['en_route', 'a_confirmer'] })) await c.base.modifier('collecte', k.id, { etat: 'demandee', equipe_id: null, arrivee: null, parti_le: null, pese_g: null, montant: null });
@@ -550,17 +570,16 @@ export async function nettoyer(c: Contexte) {
   for (const k of await c.base.liste('collecte')) if (k.photo_id && k.fini_le && k.fini_le < avant) { await c.base.modifier('collecte', k.id, { photo_id: null }); await c.base.supprimer('fichier', k.photo_id); }
   for (const p of await c.base.liste('pesee')) if (p.photo_id && p.cree_le < avant) { await c.base.modifier('pesee', p.id, { photo_id: null }); await c.base.supprimer('fichier', p.photo_id); }
   const semaine = new Date(c.maintenant().getTime() - 7 * 86400_000).toISOString(); for (const x of await c.base.liste('reponse')) if (x.cree_le < semaine) await c.base.supprimer('reponse', x.id);
-  for (const x of await c.base.liste('code')) if (x.expire_le < iso(c)) await c.base.supprimer('code', x.id);
-  for (const x of await c.base.liste('compteur')) if (x.id.startsWith('code:') && !x.id.startsWith(`code:${aujourdhui(c)}`)) await c.base.supprimer('compteur', x.id);
+  for (const x of await c.base.liste('compteur')) if (x.id.startsWith('code:')) await c.base.supprimer('compteur', x.id);
   for (const s of await c.base.liste('session')) if (s.expire_le < iso(c)) await c.base.supprimer('session', s.id);
 }
 
 export const REGLES = {
-  demanderCode, verifierCode, quitter, completerProfil, moi, reglerCompte, ajouterAdresse, retirerAdresse, basculerFavori, mesDonnees, supprimerCompte, catalogue, avisDe,
+  ouvrir, quitter, quitterAilleurs, completerProfil, moi, reglerCompte, ajouterAdresse, retirerAdresse, basculerFavori, mesDonnees, supprimerCompte, catalogue, avisDe,
   declarerCollecte, annulerCollecte, mesCollectes, collecte, repondrePesee, tournee, accepterCollecte, refuserMatiere, peser, balances,
   commander, annulerCommande, mesCommandes, commande, payerCommande, signalerProbleme, donnerAvis, mesAbonnements, reglerAbonnement, livraisons, partirLivrer, livrer, rapporter,
   envoyerPermis, lots, mesLots, lot, publierLot, retirerLot, offrir, repondreOffre, saisirManifeste, signer,
-  permisListe, verifierPermis, fixerPrix, ajusterStock, enregistrerBalance, membres, ajouterMembre, activerMembre, activite, registre, journal, notifications, toutLire, fichier,
+  permisListe, verifierPermis, fixerPrix, ajusterStock, enregistrerBalance, membres, ajouterMembre, activerMembre, clients, bloquerClient, activite, registre, journal, notifications, toutLire, fichier,
 };
 export type Regles = typeof REGLES;
 export type Nom = keyof Regles;

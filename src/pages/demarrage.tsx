@@ -1,12 +1,15 @@
+import { useIonViewWillEnter } from '@ionic/react';
 import { useEffect, useRef, useState } from 'react';
 import { ENTREPRISES, RAISONS } from './textes';
 import { QUARTIERS } from '../../partage/catalogue';
 import { lireTelephone, telephone } from '../../partage/calculs';
-import { appeler, ouvrirSession, surPlace } from '../donnees/client';
+import { appeler, changerDeCompte, comptesOuverts, lireReglage, type CompteOuvert } from '../donnees/client';
+import { entrer, inscription, quitterIdentite } from '../donnees/connexion';
 import { useMoi } from '../donnees/crochets';
-import { accueil, connexion } from '../donnees/etats';
+import { accueil, panier } from '../donnees/etats';
+import { Annule, identite, LONGUEUR, verifierSaisie } from '../donnees/identite';
 import { Bouton, Champ, Coche, Image, Liste, Page, tenter } from '../ui/composants';
-import { Marque } from '../ui/icones';
+import { Ic, Marque } from '../ui/icones';
 import { dire } from '../ui/message';
 import { accueilDe, Aller, useAller } from '../ui/navigation';
 
@@ -26,38 +29,85 @@ export function Decouvrir() {
   </Page>;
 }
 
+const Accord = ({ on, changer }: { on: boolean; changer: (v: boolean) => void }) => <Coche fin on={on} changer={changer}>J'accepte que mon adresse e-mail, mon numéro et mon quartier servent à organiser les collectes et les livraisons. <Aller vers="/confidentialite" style={{ fontWeight: 700, textDecoration: 'underline' }}>En savoir plus</Aller></Coche>;
+const Lien = ({ children, faire }: { children: string; faire: () => unknown }) => <button type="button" className="lien" style={{ alignSelf: 'flex-start', color: 'var(--noir)', textDecoration: 'underline', minHeight: 44 }} onClick={() => void faire()}>{children}</button>;
+/** Ouvre le compte, puis montre le bon écran. */
+function useEntrer() { const aller = useAller(); return async (accord?: boolean) => { const r = await tenter(() => entrer(accord)); if (r) aller.repartir('vers' in r ? r.vers : r.utilisateur.nom ? accueilDe(r.utilisateur.role) : '/profil'); }; }
+/** Fermer la fenêtre de Google ne montre aucune erreur. */
+async function essayer(f: () => Promise<void>): Promise<string | null> { try { await f(); return null; } catch (e) { return e instanceof Annule ? '' : (e as Error).message; } }
+const avecGoogle = () => essayer(() => identite((s) => s.google(), 180));
+
 export function Connexion() {
-  const aller = useAller(); const [t, setT] = useState(''); const [ok, setOk] = useState(false); const [faute, setF] = useState('');
-  const envoyer = async () => {
-    const n = telephone(t); if (!n) return setF('Tapez un numéro camerounais à 9 chiffres.'); if (!ok) return dire('Cochez la case pour continuer', true);
-    const r = await tenter(() => appeler('demanderCode', { telephone: n, consentement: true })); if (r) { connexion.mettre({ telephone: n, code: r.code, envoye: Date.now() }); aller('/code'); }
-  };
-  return <Page pied={<Bouton faire={envoyer}>Recevoir le code</Bouton>} piedLibre>
+  const aller = useAller(); const suivre = useEntrer(); const [e, setE] = useState(''); const [m, setM] = useState(''); const [faute, setF] = useState(''); const [ancien, setA] = useState(false); const [l, setL] = useState<CompteOuvert[]>([]);
+  useIonViewWillEnter(() => { void lireReglage('ancien').then((x) => setA(!!x)); void comptesOuverts().then(setL); setM(''); });
+  const google = async () => { const f = await avecGoogle(); if (f === null) await suivre(); else if (f) dire(f, true); };
+  const envoyer = async () => { const f = verifierSaisie(e) || (m ? '' : 'Tapez votre mot de passe.') || await essayer(() => identite((s) => s.connecter(e.trim(), m))); setF(f ?? ''); if (f === null) await suivre(); };
+  return <Page pied={<Bouton faire={envoyer}>Se connecter</Bouton>} piedLibre>
     <div className="rang" style={{ paddingTop: 22, gap: 11 }}><Marque t={44} /><span className="mot" style={{ fontSize: 38 }}>kilo</span></div>
-    <h1 className="t1 g" style={{ paddingTop: 22 }}>Entrez votre numéro</h1>
-    <p className="doux" style={{ fontSize: 16 }}>{surPlace ? 'Il sert à ouvrir votre compte sur ce téléphone.' : 'Nous vous envoyons un code par SMS.'}</p>
-    <Champ nom="Téléphone" type="tel" v={t} changer={(v) => { setT(v); setF(''); }} aide="6 55 01 23 45" faute={faute} max={20} />
-    <Coche fin on={ok} changer={setOk}>J'accepte que mon numéro et mon quartier servent à organiser les collectes et les livraisons. <Aller vers="/confidentialite" style={{ fontWeight: 700, textDecoration: 'underline' }}>En savoir plus</Aller></Coche>
+    <h1 className="t1 g" style={{ paddingTop: 14 }}>Connectez-vous</h1>
+    {ancien && <div className="bloc jaune"><p className="t3">Le numéro ne sert plus à se connecter</p><p className="petit">Choisissez Google ou une adresse e-mail. Vos ventes, vos commandes et vos adresses sont gardées.</p></div>}
+    <Bouton plein genre="g" faire={google}>Continuer avec Google</Bouton><p className="ou">ou avec votre e-mail</p>
+    <Champ nom="Adresse e-mail" type="email" v={e} changer={(v) => { setE(v); setF(''); }} max={200} />
+    <Champ nom="Mot de passe" type="mdp" v={m} changer={(v) => { setM(v); setF(''); }} faute={faute} max={128} valider={envoyer} />
+    {/incorrect/.test(faute) && <p className="doux petit">Si vous avez ouvert votre compte avec Google, utilisez le bouton Google.</p>}
+    <div className="rang entre"><Lien faire={() => aller('/inscription')}>Créer un compte</Lien><Lien faire={() => aller('/mot-de-passe')}>Mot de passe oublié</Lien></div>
+    {l.length > 0 && <><h2 className="t2">Déjà ouverts ici</h2><ListeComptes l={l} /></>}
   </Page>;
 }
-
-export function Code() {
-  const aller = useAller(); const c = connexion.utiliser(); const [v, setV] = useState(''); const [m, setM] = useState(Date.now()); const champ = useRef<HTMLInputElement>(null);
-  useEffect(() => { const t = window.setInterval(() => setM(Date.now()), 1000); return () => window.clearInterval(t); }, []);
-  useEffect(() => { if (!connexion.lire().telephone) aller.repartir('/connexion'); }, [aller]);
-  const reste = Math.min(59, Math.max(0, Math.ceil((c.envoye + 60_000 - m) / 1000)));
-  const verifier = async (code: string) => {
-    if (code.length < 4) return; const r = await tenter(() => appeler('verifierCode', { telephone: c.telephone, code })); if (!r) return;
-    if ('refus' in r) { dire(r.refus!, true); setV(''); champ.current?.focus(); return; }
-    await ouvrirSession(r.jeton!); aller.repartir(r.nouveau ? '/profil' : accueilDe(r.utilisateur!.role)); connexion.vider();
+export const ROLES = { client: 'Vendre et acheter', entreprise: 'Entreprise', equipe: 'Équipe de collecte', petrole: 'Professionnel du pétrole', admin: 'Administration' };
+export function ListeComptes({ l, ici }: { l: CompteOuvert[]; ici?: string }) {
+  const aller = useAller();
+  return <div className="col">{l.map((u) => <button key={u.id} type="button" className="choix" aria-checked={u.id === ici} role="radio" onClick={async () => { if (u.id !== ici) { panier.vider(); await quitterIdentite(); await changerDeCompte(u); } aller.repartir(accueilDe(u.role)); }}><span className="i"><Ic n={u.role === 'equipe' ? 'truck' : u.role === 'admin' ? 'chart' : u.role === 'petrole' ? 'shield' : 'user'} /></span><span className="pousse"><span className="t3" style={{ display: 'block' }}>{u.nom}</span><span className="doux petit couper" style={{ display: 'block' }}>{u.email || ROLES[u.role]}</span></span><span className="radio" /></button>)}</div>;
+}
+export function Inscription() {
+  const aller = useAller(); const suivre = useEntrer(); const [e, setE] = useState(''); const [m, setM] = useState(''); const [ok, setOk] = useState(false); const [faute, setF] = useState({ e: '', m: '' });
+  const envoyer = async () => {
+    const x = verifierSaisie(e), y = verifierSaisie(e, m); if (x || y) return setF({ e: x, m: x ? '' : y }); if (!ok) return dire('Cochez la case pour continuer', true);
+    const f = await essayer(() => identite((s) => s.inscrire(e.trim(), m))); if (f) return setF(/déjà un compte|adresse/.test(f) ? { e: f, m: '' } : { e: '', m: f }); inscription.mettre({ accord: e.trim().toLowerCase() }); aller.repartir('/confirmer-email');
   };
-  const renvoyer = async () => { const r = await tenter(() => appeler('demanderCode', { telephone: c.telephone, consentement: true }), surPlace ? undefined : 'Code envoyé'); if (r) { setV(''); connexion.mettre({ code: r.code, envoye: Date.now() }); } };
-  return <Page titre="" retour="/connexion" pied={<Bouton faire={() => verifier(v)} bloque={v.length < 4}>Vérifier</Bouton>} piedLibre>
-    <h1 className="t1 g">Tapez le code reçu</h1><p className="doux" style={{ fontSize: 16 }}>{c.code ? 'Pour le' : 'Envoyé au'} {lireTelephone(c.telephone)}</p>
-    <div className="code4">{[0, 1, 2, 3].map((i) => <span key={i} className={i === Math.min(3, v.length) ? 'ici' : ''}>{v[i]}</span>)}<input ref={champ} autoFocus aria-label="Code à 4 chiffres" inputMode="numeric" autoComplete="one-time-code" maxLength={4} value={v} onChange={(e) => { const x = e.target.value.replace(/\D/g, '').slice(0, 4); setV(x); if (x.length === 4) void verifier(x); }} /></div>
-    {c.code && <div className="bloc jaune" role="status"><p className="t3">Votre code : {c.code}</p><p className="petit">Kilo n'est pas encore relié à l'envoi de SMS. Le code s'affiche donc ici.</p></div>}
-    {reste > 0 ? <p className="doux" style={{ fontWeight: 600 }}>Nouveau code dans 0:{String(reste).padStart(2, '0')}</p> : <button type="button" className="lien" style={{ alignSelf: 'flex-start', color: 'var(--noir)', textDecoration: 'underline' }} onClick={renvoyer}>Renvoyer le code</button>}
+  const google = async () => { if (!ok) return dire('Cochez la case pour continuer', true); const f = await avecGoogle(); if (f === null) await suivre(true); else if (f) dire(f, true); };
+  return <Page titre="" retour="/connexion" pied={<Bouton faire={envoyer}>Créer mon compte</Bouton>} piedLibre>
+    <h1 className="t1 g">Créez votre compte</h1><p className="doux" style={{ fontSize: 16 }}>Nous envoyons un message à cette adresse pour vérifier qu'elle est à vous.</p>
+    <Champ nom="Adresse e-mail" type="email" v={e} changer={(v) => { setE(v); setF({ e: '', m: '' }); }} faute={faute.e} max={200} />
+    <Champ nom="Choisissez un mot de passe" type="nouveau" v={m} changer={(v) => { setM(v); setF({ e: '', m: '' }); }} aide={`${LONGUEUR} caractères au moins`} faute={faute.m} max={128} valider={envoyer} />
+    <Accord on={ok} changer={setOk} /><p className="ou">ou</p><Bouton plein genre="g" faire={google}>Continuer avec Google</Bouton>
   </Page>;
+}
+export function ConfirmerEmail() {
+  const aller = useAller(); const suivre = useEntrer(); const [email, setE] = useState(''); const [envoye, setN] = useState(Date.now()); const [t, setT] = useState(Date.now()); const vu = useRef(false);
+  useEffect(() => { const x = window.setInterval(() => setT(Date.now()), 1000); return () => window.clearInterval(x); }, []);
+  // au retour de la messagerie, on regarde tout seul si l'adresse est confirmée
+  useEffect(() => {
+    let vif = true; const voir = async () => { if (location.pathname !== '/confirmer-email' || document.visibilityState !== 'visible') return; const p = await identite((s) => s.actuelle()).catch(() => undefined); if (!vif || p === undefined || location.pathname !== '/confirmer-email') return; if (!p) return aller.repartir('/connexion'); setE(p.email); if (p.verifie && !vu.current) { vu.current = true; await suivre(); vu.current = false; } };
+    void voir(); const f = () => void voir(); document.addEventListener('visibilitychange', f); return () => { vif = false; document.removeEventListener('visibilitychange', f); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aller]);
+  const reste = Math.max(0, Math.ceil((envoye + 60_000 - t) / 1000));
+  const confirmer = async () => { const p = await tenter(() => identite((s) => s.actuelle())); if (p === undefined) return; if (p && !p.verifie) return dire('Adresse pas encore confirmée. Ouvrez le message et appuyez sur le lien.', true); await suivre(); };
+  // une adresse mal tapée et jamais confirmée ne reste pas enregistrée
+  const changer = async () => { await identite(async (s) => { const p = await s.actuelle(); if (p && !p.verifie && p.neuve) await s.supprimer(); }).catch(() => undefined); await quitterIdentite(); inscription.vider(); aller.repartir('/inscription'); };
+  return <Page titre="" retour={async () => { await quitterIdentite(); aller.repartir('/connexion'); }} pied={<Bouton faire={confirmer}>J'ai confirmé</Bouton>} piedLibre>
+    <h1 className="t1 g">Confirmez votre e-mail</h1><p className="doux" style={{ fontSize: 16 }}>Nous avons envoyé un message à <b style={{ color: 'var(--noir)', overflowWrap: 'anywhere' }}>{email || 'votre adresse'}</b>. Ouvrez-le, appuyez sur le lien, puis revenez ici.</p>
+    <div className="bloc"><p className="t3">Rien reçu ?</p><p className="petit doux">Regardez dans les messages indésirables. Le message peut prendre quelques minutes.</p></div>
+    {reste > 0 ? <p className="doux" style={{ fontWeight: 600, minHeight: 44, display: 'flex', alignItems: 'center' }}>Nouvel envoi possible dans {reste} s</p> : <Lien faire={async () => { if ((await tenter(() => identite((s) => s.envoyerConfirmation()), 'Message envoyé')) !== undefined) { setN(Date.now()); setT(Date.now()); } }}>Renvoyer le message</Lien>}
+    <Lien faire={changer}>Changer d'adresse</Lien>
+  </Page>;
+}
+/** Première connexion avec Google : le compte n'est créé qu'avec l'accord de la personne. */
+export function AccordPage() {
+  const aller = useAller(); const suivre = useEntrer(); const [ok, setOk] = useState(false); const [email, setE] = useState('');
+  useEffect(() => { void identite((s) => s.actuelle()).then((p) => { if (p) setE(p.email); else aller.remplacerDepuis('/accord', '/connexion'); }, () => undefined); }, [aller]);
+  const refuser = async () => { await identite(async (s) => { const p = await s.actuelle(); if (p && (p.neuve || inscription.lire().refaire === p.email)) await s.supprimer(); }).catch(() => undefined); await quitterIdentite(); inscription.vider(); aller.repartir('/connexion'); };
+  return <Page titre="" retour={refuser} pied={<Bouton faire={() => (ok ? suivre(true) : dire('Cochez la case pour continuer', true))}>Créer mon compte</Bouton>} piedLibre>
+    <h1 className="t1 g">Première visite</h1><p className="doux" style={{ fontSize: 16 }}>Aucun compte Kilo ici avec <b style={{ color: 'var(--noir)', overflowWrap: 'anywhere' }}>{email || 'cette adresse'}</b>. Voulez-vous le créer ?</p>
+    <Accord on={ok} changer={setOk} /><Lien faire={refuser}>Ne pas créer de compte</Lien>
+  </Page>;
+}
+export function MotDePasseOublie() {
+  const aller = useAller(); const [e, setE] = useState(''); const [faute, setF] = useState(''); const [parti, setP] = useState(false);
+  const envoyer = async () => { const f = verifierSaisie(e) || await essayer(() => identite((s) => s.oubli(e.trim()))); setF(f ?? ''); if (f === null) setP(true); };
+  if (parti) return <Page titre="" retour="/connexion" pied={<Bouton faire={() => aller.repartir('/connexion')}>Se connecter</Bouton>} piedLibre><h1 className="t1 g">Regardez vos e-mails</h1><p className="doux" style={{ fontSize: 16 }}>Si un compte existe avec <b style={{ color: 'var(--noir)', overflowWrap: 'anywhere' }}>{e.trim()}</b>, un message vient de partir. Il contient un lien pour choisir un nouveau mot de passe.</p><p className="doux petit">Rien reçu ? Regardez dans les messages indésirables.</p><Lien faire={() => setP(false)}>Essayer une autre adresse</Lien></Page>;
+  return <Page titre="" retour="/connexion" pied={<Bouton faire={envoyer}>Recevoir le lien</Bouton>} piedLibre><h1 className="t1 g">Mot de passe oublié</h1><p className="doux" style={{ fontSize: 16 }}>Tapez l'adresse de votre compte. Vous recevrez un lien pour en choisir un nouveau.</p><Champ nom="Adresse e-mail" type="email" v={e} changer={(v) => { setE(v); setF(''); }} faute={faute} max={200} valider={envoyer} /></Page>;
 }
 
 type Quoi = 'client' | 'entreprise' | 'petrole';
@@ -69,15 +119,17 @@ export function Profil() {
   </Page>;
 }
 export function Informations({ quoi }: { quoi: Quoi }) {
-  const moi = useMoi(); const aller = useAller(); const [f, setF] = useState({ nom: '', quartier: '', o: '', rccm: '', niu: '', majeur: false }); const pret = useRef(false); const u = moi?.utilisateur;
-  useEffect(() => { if (moi && !pret.current) { pret.current = true; setF((x) => ({ ...x, nom: moi.utilisateur.nom, quartier: moi.utilisateur.quartier, o: moi.organisation?.nom ?? '', rccm: moi.organisation?.rccm ?? '', niu: moi.organisation?.niu ?? '', majeur: !!moi.utilisateur.nom })); } }, [moi]);
+  const moi = useMoi(); const aller = useAller(); const [f, setF] = useState({ nom: '', telephone: '', quartier: '', o: '', rccm: '', niu: '', majeur: false }); const pret = useRef(false); const u = moi?.utilisateur;
+  useEffect(() => { if (moi && !pret.current) { pret.current = true; setF((x) => ({ ...x, nom: moi.utilisateur.nom, telephone: moi.utilisateur.telephone ? lireTelephone(moi.utilisateur.telephone) : '', quartier: moi.utilisateur.quartier, o: moi.organisation?.nom ?? '', rccm: moi.organisation?.rccm ?? '', niu: moi.organisation?.niu ?? '', majeur: !!moi.utilisateur.nom })); } }, [moi]);
   const m = (k: keyof typeof f) => (v: string) => setF((x) => ({ ...x, [k]: v }));
+  const [faute, setFaute] = useState('');
   const envoyer = async () => {
-    const r = await tenter(() => appeler('completerProfil', { nom: f.nom, quartier: f.quartier, profil: quoi, majeur: f.majeur as true, organisation: quoi === 'client' ? undefined : { nom: f.o, rccm: f.rccm, niu: f.niu } }));
+    const n = telephone(f.telephone); if (!n) return setFaute('Tapez un numéro camerounais à 9 chiffres.');
+    const r = await tenter(() => appeler('completerProfil', { nom: f.nom, telephone: n, quartier: f.quartier, profil: quoi, majeur: f.majeur as true, organisation: quoi === 'client' ? undefined : { nom: f.o, rccm: f.rccm, niu: f.niu } }));
     if (r) aller.repartir(quoi === 'petrole' ? '/permis' : '/accueil');
   };
   return <Page titre="Vos informations" retour={u?.nom ? '/compte' : '/profil'} pied={<Bouton faire={envoyer}>{u?.nom ? 'Enregistrer' : 'Commencer'}</Bouton>}>
-    <Champ nom="Votre nom" v={f.nom} changer={m('nom')} aide="Prénom et nom" max={60} /><Liste nom="Votre quartier à Douala" v={f.quartier} options={QUARTIERS} changer={m('quartier')} />
+    <Champ nom="Votre nom" v={f.nom} changer={m('nom')} aide="Prénom et nom" max={60} /><Champ nom="Téléphone" type="tel" v={f.telephone} changer={(v) => { m('telephone')(v); setFaute(''); }} aide="6 55 01 23 45" faute={faute} max={20} /><Liste nom="Votre quartier à Douala" v={f.quartier} options={QUARTIERS} changer={m('quartier')} />
     {quoi !== 'client' && <><hr className="trait" /><Champ nom="Nom de l'entreprise" v={f.o} changer={m('o')} max={80} /><Champ nom="Numéro RCCM" v={f.rccm} changer={m('rccm')} aide="RC/DLA/2026/B/0000" max={40} /><Champ nom="Numéro de contribuable (NIU)" v={f.niu} changer={m('niu')} max={40} /><p className="doux petit">{ENTREPRISES[quoi]}</p></>}
     {u?.nom && <Bouton plein genre="g" vers="/profil">Changer de profil</Bouton>}
     <Coche on={f.majeur} changer={(v) => setF((x) => ({ ...x, majeur: v }))}>J'ai 18 ans ou plus</Coche>

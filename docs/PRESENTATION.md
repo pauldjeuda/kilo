@@ -2,10 +2,18 @@
 
 Tant que le serveur n'est pas en ligne, tous les comptes vivent sur le même téléphone. On passe de l'un à l'autre par **Compte, puis Changer de compte**.
 
-Deux comptes existent dès l'installation : **Administration Kilo** (670 00 00 01) et **Équipe de Bépanda** (670 00 00 02).
+## 0. Préparer les comptes (10 minutes, avec internet)
+Une seule boîte Gmail suffit : `nom+equipe@gmail.com` et `nom+client@gmail.com` arrivent dans la boîte `nom@gmail.com`, mais ce sont des adresses différentes pour Kilo.
+
+1. « Continuer avec Google » avec l'adresse du premier administrateur : ce compte devient **Administration Kilo**.
+2. Activité, Équipe, « Ajouter un membre » : nom « Équipe de Bépanda », adresse `nom+equipe@gmail.com`.
+3. Compte, Changer de compte, « Ouvrir un autre compte », « Créer un compte » : même adresse `nom+equipe@gmail.com`, un mot de passe, puis le lien reçu par e-mail.
+4. Pareil avec `nom+client@gmail.com` pour le client.
+
+Ensuite tout marche sans internet, et on change de compte sans retaper de mot de passe.
 
 ## 1. Vendre (le premier volet)
-1. Ouvrez l'application, entrez votre numéro, tapez le code affiché, choisissez « Vendre et acheter ».
+1. Avec le compte client, choisissez « Vendre et acheter ».
 2. Vendre, Sachets d'eau, 5 kg, votre quartier et un repère, puis « Faire venir l'équipe ».
 3. Changez de compte : **Équipe de Bépanda**. Touchez l'arrêt, « J'y vais », cochez les trois contrôles, « Peser », entrez 4,8, envoyez.
 4. Revenez à votre compte, ouvrez la notification, acceptez : le reçu s'affiche.
@@ -29,7 +37,7 @@ Explorer, Poubelles, Bac 120 litres : couleurs, panier, commande.
 À montrer : avec un compte ordinaire, les lots sont invisibles.
 
 ## 5. Administration
-Activité, prix, stock, registre des déchets (tableau à exporter), journal.
+Activité, clients (bloquer, rouvrir), prix, stock, registre des déchets (tableau à exporter), journal.
 
 ## À dire honnêtement
-Aucun argent réel ne bouge et aucun SMS ne part. Le stock de départ est un exemple. L'heure d'arrivée est celle que l'équipe annonce, pas une position par satellite.
+Aucun argent réel ne bouge et les comptes vivent sur ce téléphone tant que le serveur n'est pas en ligne. Le stock de départ est un exemple. L'heure d'arrivée est celle que l'équipe annonce, pas une position par satellite.

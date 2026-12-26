@@ -3,6 +3,8 @@
  * Le même modèle crée la base chiffrée du téléphone (SQLite) et celle du serveur (PostgreSQL).
  * Poids : en grammes entiers. Argent : en francs entiers. Aucun nombre à virgule.
  */
+import { MIGRATION_1 } from './migration1';
+
 export type Colonne<T> = { sql: string; genre: 'texte' | 'entier' | 'bool' | 'json'; type?: T };
 
 const texte = <V extends string = string>(plus = ''): Colonne<V> => ({ sql: `TEXT NOT NULL${plus}`, genre: 'texte' });
@@ -28,7 +30,8 @@ export type EtatPaiement = 'en_attente' | 'confirme' | 'echec';
 export const TABLES = {
   organisation: { id: cle(), nom: texte(), rccm: texte(), niu: texte(), cree_le: texte() },
   utilisateur: {
-    id: cle(), telephone: texte(' UNIQUE'), nom: texte(), role: texte<Role>(parmi('role', 'client', 'entreprise', 'equipe', 'petrole', 'admin')),
+    // `ancien_telephone` : numéro unique des versions 1.0.x, remplacé par l'identifiant. Le numéro n'est plus une preuve d'identité, deux personnes peuvent partager le même.
+    id: cle(), ancien_telephone: texte(' UNIQUE'), telephone: texte(), email: texteN(), identite: texteN(), nom: texte(), role: texte<Role>(parmi('role', 'client', 'entreprise', 'equipe', 'petrole', 'admin')),
     organisation_id: texteN(vers('organisation')), quartier: texte(), consentement_le: texte(), partage_photos: bool(), messages_prix: bool(), actif: bool(), cree_le: texte(),
   },
   fichier: { id: cle(), proprietaire_id: texte(vers('utilisateur')), type: texte(), nom: texte(), donnees: texte(), cree_le: texte() },
@@ -80,7 +83,6 @@ export const TABLES = {
   journal: { id: cle(), rang: entier(' UNIQUE'), auteur_id: texte(), auteur: texte(), action: texte(), objet: texte(), detail: texte(), cree_le: texte(), precedente: texte(), empreinte: texte() },
   compteur: { id: cle(), valeur: entier() },
   reponse: { id: cle(), donnees: json<unknown>(), cree_le: texte() },
-  code: { id: cle(), empreinte: texte(), essais: entier(), envoye_le: texte(), expire_le: texte() },
   session: { id: cle(), utilisateur_id: texte(vers('utilisateur')), expire_le: texte(), cree_le: texte() },
 } as const;
 
@@ -97,15 +99,19 @@ export type Lot = Ligne<'lot'>;
 export type Offre = Ligne<'offre'>;
 export type Permis = Ligne<'permis'>;
 
-const INDEX: [Table, string][] = [
-  ['collecte', 'vendeur_id'], ['collecte', 'etat'], ['commande', 'client_id'], ['commande', 'etat'], ['ligne', 'commande_id'], ['notification', 'utilisateur_id'],
-  ['pesee', 'collecte_id'], ['offre', 'lot_id'], ['favori', 'utilisateur_id'], ['adresse', 'utilisateur_id'], ['avis', 'produit_id'], ['permis', 'organisation_id'],
-];
-
 /** Migrations : on ajoute une entrée à la fin, on ne modifie jamais une entrée déjà publiée. */
 export const MIGRATIONS: string[][] = [
+  MIGRATION_1,
+  // 1.1 : connexion par e-mail et Google. Les comptes existants sont gardés et reliés à un e-mail à la prochaine ouverture.
   [
-    ...Object.entries(TABLES).map(([t, cols]) => `CREATE TABLE IF NOT EXISTS ${t} (${Object.entries(cols).map(([c, d]) => `${c} ${(d as Colonne<unknown>).sql}`).join(', ')})`),
-    ...INDEX.map(([t, c]) => `CREATE INDEX IF NOT EXISTS i_${t}_${c} ON ${t} (${c})`),
+    'ALTER TABLE utilisateur RENAME COLUMN telephone TO ancien_telephone',
+    "ALTER TABLE utilisateur ADD COLUMN telephone TEXT NOT NULL DEFAULT ''",
+    "UPDATE utilisateur SET telephone = ancien_telephone WHERE ancien_telephone NOT LIKE 'supprime-%'",
+    'UPDATE utilisateur SET ancien_telephone = id',
+    'ALTER TABLE utilisateur ADD COLUMN email TEXT',
+    'ALTER TABLE utilisateur ADD COLUMN identite TEXT',
+    'CREATE UNIQUE INDEX u_utilisateur_email ON utilisateur (email)',
+    'CREATE UNIQUE INDEX u_utilisateur_identite ON utilisateur (identite)',
+    'DROP TABLE code',
   ],
 ];

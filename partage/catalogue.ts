@@ -35,7 +35,7 @@ export const NATURES = {
 };
 export const CONTENANTS = ['Citerne', 'Fûts de 200 L', 'Cuve fixe'];
 
-export type Depart = { stock: boolean; membres: { nom: string; telephone: string; role: 'admin' | 'equipe'; quartier?: string }[]; balances?: { numero: string; valable: string }[] };
+export type Depart = { stock: boolean; membres: { nom: string; email: string; telephone: string; role: 'admin' | 'equipe'; quartier?: string }[]; balances?: { numero: string; valable: string }[] };
 
 /** Remplit une base vide. Sans effet si le catalogue existe déjà. */
 export async function preparer(b: Base, d: Depart, maintenant: string) {
@@ -43,7 +43,7 @@ export async function preparer(b: Base, d: Depart, maintenant: string) {
   await b.transaction(async (t) => {
     for (const [rang, x] of MATIERES.entries()) { const { ouverture, ...l } = x; await t.ajouter('matiere', { ...l, rang, stock_g: d.stock ? ouverture * 1000 : 0 }); }
     for (const [rang, p] of PRODUITS.entries()) await t.ajouter('produit', { ...p, rang });
-    for (const [i, u] of d.membres.entries()) await t.ajouter('utilisateur', { id: `membre-${i + 1}`, telephone: u.telephone, nom: u.nom, role: u.role, organisation_id: null, quartier: u.quartier ?? 'Akwa', consentement_le: maintenant, partage_photos: false, messages_prix: false, actif: true, cree_le: maintenant });
+    for (const [i, u] of d.membres.entries()) await t.ajouter('utilisateur', { id: `membre-${i + 1}`, ancien_telephone: `membre-${i + 1}`, telephone: u.telephone, email: u.email, identite: null, nom: u.nom, role: u.role, organisation_id: null, quartier: u.quartier ?? 'Akwa', consentement_le: maintenant, partage_photos: false, messages_prix: false, actif: true, cree_le: maintenant });
     for (const [i, x] of (d.balances ?? []).entries()) await t.ajouter('balance', { id: `balance-${i + 1}`, numero: x.numero, portee_kg: 150, valable: x.valable, cree_le: maintenant });
   });
 }

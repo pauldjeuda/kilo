@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "215794852746",
+    "project_id": "kilo-6552b",
+    "storage_bucket": "kilo-6552b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:215794852746:android:44a55e677e58bb558e1e73",
+        "android_client_info": {
+          "package_name": "cm.kilo.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "215794852746-fcks6m84t77r09ru7nvqo3ciq3ivf96q.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "cm.kilo.app",
+            "certificate_hash": "eb4f745b3e8dc18d800defde5cdd45359adf1555"
+          }
+        },
+        {
+          "client_id": "215794852746-p20nece5rnf4pl87hb898a817jbhhlae.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD7odS6T868WtefCcd45oABmycY6bjzPLE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "215794852746-p20nece5rnf4pl87hb898a817jbhhlae.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

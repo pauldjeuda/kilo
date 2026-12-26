@@ -1,34 +1,27 @@
-# Une vente complète sur un vrai système Android : base chiffrée, inscription, collecte, pesée, accord, argent. Puis l'application est fermée et rouverte.
+# Version d'essai (faux service de connexion). Une vente complète sur un vrai système Android : base chiffrée, inscription, collecte, pesée, accord, argent. Puis l'application est fermée et rouverte.
 appId: cm.kilo.app
 ---
 - launchApp: { clearState: true }
 - extendedWaitUntil: { visible: "Passer", timeout: 90000 }
 - takeScreenshot: captures/1-ouverture
 - tapOn: "Passer"
-- extendedWaitUntil: { visible: "Entrez votre numéro", timeout: 20000 }
-- tapOn: "6 55 01 23 45|Téléphone.*"
-- inputText: "691234567"
-- hideKeyboard
-- tapOn: { text: "J.accepte que mon numéro.*", point: "4%,50%" }
-- tapOn: "Recevoir le code"
-- extendedWaitUntil: { visible: "Votre code : .*", timeout: 20000 }
-# un refus en pleine écriture (nouvel envoi trop rapide) ne doit pas bloquer la base du téléphone
-- tapOn: "Retour"
-- extendedWaitUntil: { visible: "Entrez votre numéro", timeout: 20000 }
-- tapOn: "Recevoir le code"
-- extendedWaitUntil: { visible: "Attendez.*", timeout: 20000 }
-- extendedWaitUntil: { visible: "jamais affiché", timeout: 61000, optional: true }
-- tapOn: "Recevoir le code"
-- extendedWaitUntil: { visible: "Votre code : .*", timeout: 20000 }
-- copyTextFrom: "Votre code : .*"
-- takeScreenshot: captures/2-code
-- tapOn: "Code à 4 chiffres"
-- inputText: "${maestro.copiedText.replace(/[^0-9]/g, '').slice(-4)}"
+- extendedWaitUntil: { visible: "Connectez-vous", timeout: 20000 }
+- takeScreenshot: captures/2-connexion
+# un refus ne doit rien bloquer : inscription sans accord, puis avec
+- tapOn: "Continuer avec Google"
+- extendedWaitUntil: { visible: "Première visite", timeout: 20000 }
+- tapOn: "Créer mon compte"
+- extendedWaitUntil: { visible: "Cochez la case.*", timeout: 20000 }
+- tapOn: { text: "J.accepte que mon adresse.*", point: "4%,50%" }
+- tapOn: "Créer mon compte"
 - extendedWaitUntil: { visible: "Vous venez pour quoi.*", timeout: 20000 }
 - tapOn: "Continuer"
 - extendedWaitUntil: { visible: "Vos informations", timeout: 20000 }
 - tapOn: "Prénom et nom|Votre nom.*"
 - inputText: "Awa Ngono"
+- hideKeyboard
+- tapOn: "6 55 01 23 45|Téléphone.*"
+- inputText: "691234567"
 - hideKeyboard
 - tapOn: "Choisir|Votre quartier.*"
 - tapOn: "Akwa"

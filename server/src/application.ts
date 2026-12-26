@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { Body, Catch, Controller, Get, Headers, HttpCode, HttpException, Inject, Module, Param, Post, Req, type ArgumentsHost, type ExceptionFilter } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -12,24 +12,21 @@ import { preparer } from '../../partage/catalogue';
 import { executer, Refus, type Contexte } from '../../partage/noyau';
 import { echeances, nettoyer, paiementRecu, personne, REGLES, type Nom } from '../../partage/regles';
 import { basePg, migrer, type Source } from './base';
-import { demanderPaiements, envoyerSms, signatureValide, type Sms } from './exterieur';
+import { demanderPaiements, signatureValide } from './exterieur';
+import { verificateur, type Verifier } from './identite';
 import type { Reglages } from './reglages';
 
-/** Le lien entre les règles partagées et le monde réel. Les SMS et paiements partent après l'enregistrement, jamais pendant. */
+/** Le lien entre les règles partagées et le monde réel. Les paiements partent après l'enregistrement, jamais pendant. */
 export class Kilo {
-  constructor(readonly base: Base, readonly reglages: Reglages, readonly heure: () => Date = () => new Date()) {}
-  contexte(sms: Sms[] = []): Contexte {
-    const service = this.reglages.mode === 'service';
-    return { base: this.base, maintenant: this.heure, id: randomUUID, code: () => String(randomInt(10_000)).padStart(4, '0'), codeSecret: service, paiementReel: !!this.reglages.paiement, sms: async (a, texte) => { sms.push({ a, texte }); }, payer: async () => ({ etat: this.reglages.paiement ? 'en_attente' : 'confirme', reference: null }) };
+  constructor(readonly base: Base, readonly reglages: Reglages, readonly heure: () => Date = () => new Date(), private readonly verifier: Verifier = verificateur(reglages.projet)) {}
+  contexte(): Contexte {
+    return { base: this.base, maintenant: this.heure, id: randomUUID, verifier: this.verifier, estAdmin: (e) => e === this.reglages.admin, paiementReel: !!this.reglages.paiement, payer: async () => ({ etat: this.reglages.paiement ? 'en_attente' : 'confirme', reference: null }) };
   }
   async appeler(nom: string, entree: unknown, jeton: string | null, cle?: string) {
     if (!Object.hasOwn(REGLES, nom)) throw new Refus('introuvable', 'Cette action n\'existe pas.');
-    const sms: Sms[] = []; const c = this.contexte(sms); const regle = REGLES[nom as Nom]; const r = await executer(c, await personne(c, jeton), regle as never, entree, cle);
-    if (nom === 'demanderCode' && this.reglages.mode === 'essai') await this.cacherCodeEquipe(r as { telephone: string; code: string | null });
-    if (sms.length) void envoyerSms(this.reglages, sms); if (regle.ecrit) void demanderPaiements(this.reglages, this.base); return r;
+    const c = this.contexte(); const regle = REGLES[nom as Nom]; const r = await executer(c, await personne(c, jeton), regle as never, entree, cle);
+    if (regle.ecrit) void demanderPaiements(this.reglages, this.base); return r;
   }
-  /** En essai, le code s'affiche dans l'application. Pour un membre de l'équipe ce serait ouvrir la porte à tous : il ne sort que dans la console du serveur. */
-  private async cacherCodeEquipe(r: { telephone: string; code: string | null }) { const u = (await this.base.liste('utilisateur', { telephone: r.telephone }))[0]; if (u && ['admin', 'equipe'].includes(u.role)) { console.info(`Code de ${u.nom} : ${r.code}`); r.code = null; } }
   async entretien() { await echeances(this.contexte()); await nettoyer(this.contexte()); await demanderPaiements(this.reglages, this.base); }
 }
 
@@ -55,14 +52,14 @@ class Api {
     const r = zRetour.parse(corps); await paiementRecu(this.kilo.contexte(), { cle: r.key, etat: r.status === 'success' ? 'confirme' : 'echec', reference: r.reference ?? null }); return { recu: true };
   }
 }
-export async function creer(source: Source, reglages: Reglages, heure?: () => Date) {
-  await migrer(source); const kilo = new Kilo(basePg(source), reglages, heure);
-  await preparer(kilo.base, { stock: false, membres: [{ nom: 'Administration Kilo', telephone: reglages.admin, role: 'admin' }] }, new Date().toISOString());
+export async function creer(source: Source, reglages: Reglages, heure?: () => Date, verifier?: Verifier) {
+  await migrer(source); const kilo = new Kilo(basePg(source), reglages, heure, verifier);
+  await preparer(kilo.base, { stock: false, membres: [] }, new Date().toISOString());
   @Module({ controllers: [Api], providers: [{ provide: Kilo, useValue: kilo }] }) class Racine {}
   const app = await NestFactory.create<NestExpressApplication>(Racine, { rawBody: true, logger: ['error', 'warn'] });
   app.set('trust proxy', 1); app.use(helmet()); app.enableCors({ origin: reglages.origines, methods: ['GET', 'POST'], allowedHeaders: ['Content-Type', 'Authorization', 'X-Cle'], maxAge: 86400 }); app.useBodyParser('json', { limit: '3mb' });
-  // au Cameroun, beaucoup de téléphones partagent la même adresse internet : la vraie limite est par numéro (partage/regles.ts), celle-ci arrête les robots
+  // au Cameroun, beaucoup de téléphones partagent la même adresse internet : les essais de mot de passe sont limités par Firebase, cette limite arrête les robots
   const limite = (minutes: number, limit: number) => rateLimit({ windowMs: minutes * 60_000, limit, standardHeaders: 'draft-7', legacyHeaders: false, message: { message: 'Trop de demandes. Patientez une minute.' } });
-  app.use('/api/demanderCode', limite(10, 40)); app.use('/api/verifierCode', limite(10, 120)); app.use('/api', limite(1, 1200)); app.useGlobalFilters(new Erreurs()); app.enableShutdownHooks();
+  app.use('/api/ouvrir', limite(10, 120)); app.use('/api', limite(1, 1200)); app.useGlobalFilters(new Erreurs()); app.enableShutdownHooks();
   return { app, kilo };
 }

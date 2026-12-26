@@ -1,0 +1,6 @@
+# La nouvelle version par-dessus la 1.0.5 : la base chiffrée est mise à jour et le compte attend son adresse e-mail.
+appId: cm.kilo.app
+---
+- launchApp: { clearState: false }
+- extendedWaitUntil: { visible: "Le numéro ne sert plus à se connecter", timeout: 90000 }
+- takeScreenshot: captures/9-mise-a-jour

@@ -65,3 +65,5 @@ dependencies {
 
 apply from: 'capacitor.build.gradle'
 
+// Réglages publics de Firebase (google-services.json) : connexion par e-mail et Google
+apply plugin: 'com.google.gms.google-services'

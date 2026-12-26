@@ -12,3 +12,7 @@
 # Simples annotations de la bibliothèque de chiffrement, utiles à la compilation seulement.
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
+# Fenêtre de connexion Google : le système cherche ces classes par leur nom.
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }
+-keep class io.capawesome.capacitorjs.plugins.firebase.** { *; }
