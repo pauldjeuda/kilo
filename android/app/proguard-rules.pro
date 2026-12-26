@@ -16,3 +16,5 @@
 -if class androidx.credentials.CredentialManager
 -keep class androidx.credentials.playservices.** { *; }
 -keep class io.capawesome.capacitorjs.plugins.firebase.** { *; }
+# Le module Firebase mentionne Facebook, que Kilo n'inclut pas.
+-dontwarn com.facebook.**
