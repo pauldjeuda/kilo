@@ -1,6 +1,6 @@
 FROM node:22-alpine AS construction
 WORKDIR /kilo/server
-COPY server/package*.json ./
+COPY server/package*.json server/tsconfig.json ./
 RUN npm ci
 COPY partage ../partage
 COPY server/src ./src

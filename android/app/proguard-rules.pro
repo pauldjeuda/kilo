@@ -9,3 +9,6 @@
 -dontwarn org.apache.cordova.**
 -dontwarn net.sqlcipher.**
 -keepattributes *Annotation*, SourceFile, LineNumberTable
+# Simples annotations de la bibliothèque de chiffrement, utiles à la compilation seulement.
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**
